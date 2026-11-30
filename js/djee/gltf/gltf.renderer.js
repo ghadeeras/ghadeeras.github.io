@@ -1,5 +1,5 @@
-import { mat4 } from "aether";
 import * as graph from "../gltf/gltf.graph.js";
+import { Matrix } from "../space.js";
 import { failure } from "../utils.js";
 // Layout of Zero Vertex Buffer (for missing vertex attributes)
 const ZERO_VERTEX_BUFFER_STRIDE = 22 * 4;
@@ -229,10 +229,7 @@ function u8Shade(s) {
     return Math.min(Math.max(Math.round(s * 0xFF), 0), 0xFF);
 }
 function collectNodeLevelData(scene) {
-    const matrix = {
-        matrix: mat4.identity(),
-        antiMatrix: mat4.identity()
-    };
+    const matrix = Matrix.identity();
     const resources = {
         matrices: [],
         mappings: [{
@@ -247,10 +244,7 @@ function collectNodeLevelData(scene) {
     return resources;
 }
 function doCollectNodeLevelData(node, parentMatrix, parentIndex, resources) {
-    const matrix = node.isIdentityMatrix ? parentMatrix : {
-        matrix: mat4.mul(parentMatrix.matrix, node.matrix),
-        antiMatrix: mat4.mul(parentMatrix.antiMatrix, node.antiMatrix)
-    };
+    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix);
     let index = node.isIdentityMatrix ? parentIndex : null;
     if (index === null && node.meshes.length > 0) {
         index = resources.matrices.length;

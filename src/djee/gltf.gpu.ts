@@ -4,6 +4,8 @@ import * as renderer from "./gltf/gltf.renderer.js";
 import * as gpu from "lumen";
 import { Resource } from "lumen";
 import { failure } from "./utils.js";
+import { Matrix } from "./space.js";
+import { mat4 } from "aether";
 
 export type MatricesStruct = gpu.DataTypeOf<typeof gltfMatricesStruct>
 export const gltfMatricesStruct = gpu.struct({
@@ -123,8 +125,11 @@ class GPUAdapter implements renderer.APIAdapter<NodeLevelResources, PrimitiveLev
         private pipelineSupplier: (bufferLayouts: GPUVertexBufferLayout[], primitiveState: GPUPrimitiveState) => GPURenderPipeline,
     ) {}
 
-    nodeLevelResources(matrices: renderer.Matrix[]): NodeLevelResources {
-        const dataView = gltfMatricesStruct.view(matrices)
+    nodeLevelResources(matrices: Matrix[]): NodeLevelResources {
+        const dataView = gltfMatricesStruct.view(matrices.map(m => ({
+            matrix: m.mat4,
+            antiMatrix: m.withoutTranslation.comatrix.mat4
+        })))
         const buffer = this.device.dataBuffer({
             label: "matrices",
             usage: ["UNIFORM"],

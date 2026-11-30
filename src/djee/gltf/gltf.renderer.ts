@@ -1,8 +1,8 @@
-import type { Mat4, Vec3, Vec4 } from "aether";
-import { mat4 } from "aether";
+import type { Vec3, Vec4 } from "aether";
 import { Resource } from "lumen";
 import * as graph from "../gltf/gltf.graph.js";
 import * as gltf from "../gltf/gltf.js";
+import { Matrix } from "../space.js";
 import { failure } from "../utils.js";
 
 export interface APIAdapter<
@@ -50,11 +50,6 @@ export type VertexAttribute<V extends Resource> = {
 }
 
 export type RenderingRoutine<R> = (renderer: R) => void
-
-export type Matrix = {
-    matrix: Mat4,
-    antiMatrix: Mat4,
-}
 
 export type Material<T extends Resource, S> = {
     baseColorFactor: Vec4
@@ -350,10 +345,7 @@ function u8Shade(s: number): number {
 }
 
 function collectNodeLevelData(scene: graph.Scene): NodeLevelResources {
-    const matrix: Matrix = {
-        matrix: mat4.identity(),
-        antiMatrix: mat4.identity()
-    }
+    const matrix = Matrix.identity()
     const resources: NodeLevelResources = {
         matrices: [],
         mappings: [{
@@ -369,10 +361,7 @@ function collectNodeLevelData(scene: graph.Scene): NodeLevelResources {
 }
 
 function doCollectNodeLevelData(node: graph.Node, parentMatrix: Matrix, parentIndex: number | null, resources: NodeLevelResources): number | null {
-    const matrix = node.isIdentityMatrix ? parentMatrix : {
-        matrix: mat4.mul(parentMatrix.matrix, node.matrix),
-        antiMatrix: mat4.mul(parentMatrix.antiMatrix, node.antiMatrix)
-    }
+    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix)
     let index = node.isIdentityMatrix ? parentIndex : null
     if (index === null && node.meshes.length > 0) {
         index = resources.matrices.length

@@ -86,7 +86,10 @@ class GPUAdapter {
         this.pipelineSupplier = pipelineSupplier;
     }
     nodeLevelResources(matrices) {
-        const dataView = gltfMatricesStruct.view(matrices);
+        const dataView = gltfMatricesStruct.view(matrices.map(m => ({
+            matrix: m.mat4,
+            antiMatrix: m.withoutTranslation.comatrix.mat4
+        })));
         const buffer = this.device.dataBuffer({
             label: "matrices",
             usage: ["UNIFORM"],

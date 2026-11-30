@@ -16,15 +16,7 @@ export class GPUView {
     get device() {
         return this.gpuCanvas.device;
     }
-    get aspectRatio() {
-        return this.normalsRenderer.aspectRatio;
-    }
-    get focalLength() {
-        return this.normalsRenderer.focalLength;
-    }
     set modelColor(color) {
-    }
-    set lightPosition(p) {
     }
     set lightRadius(r) {
     }
@@ -34,23 +26,14 @@ export class GPUView {
     }
     set fogginess(f) {
     }
-    get projectionMatrix() {
-        return this.normalsRenderer.projectionMatrix;
+    get camera() {
+        return this.normalsRenderer.camera;
     }
-    set projectionMatrix(m) {
-        this.normalsRenderer.projectionMatrix = m;
+    get modelPose() {
+        return this.normalsRenderer.modelPose;
     }
-    get viewMatrix() {
-        return this.normalsRenderer.viewMatrix;
-    }
-    set viewMatrix(m) {
-        this.normalsRenderer.viewMatrix = m;
-    }
-    get modelMatrix() {
-        return this.normalsRenderer.modelMatrix;
-    }
-    set modelMatrix(m) {
-        this.normalsRenderer.modelMatrix = m;
+    get lightPose() {
+        return this.normalsRenderer.lightPose;
     }
     resize() {
         const width = this.gpuCanvas.element.width;
@@ -75,7 +58,7 @@ export async function newViewFactory(canvasId) {
     });
     return () => {
         const normalsRenderer = new NormalsRenderer(modules.normalsShaderModule, canvas.depthTexture());
-        const normalsFilter = new NormalsFilter(modules.filterShaderModule, canvas.size, canvas.format, normalsRenderer.uniforms.gpuBuffer);
+        const normalsFilter = new NormalsFilter(modules.filterShaderModule, canvas.size, canvas.format, normalsRenderer.uniformsBuffer.gpuBuffer);
         return new GPUView(normalsRenderer, normalsFilter, canvas);
     };
 }

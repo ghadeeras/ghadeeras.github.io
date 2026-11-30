@@ -1,9 +1,12 @@
-import { isIdentity, mat4, PerspectiveProjection, vec3, vec4 } from "aether";
+import { isIdentity, vec3, vec4 } from "aether";
 import * as aetherX from '../../utils/aether.js';
+import { Camera } from "../camera.js";
+import { Pose } from "../pose.js";
+import { Direction, Matrix, Position } from "../space.js";
 import * as utils from '../utils.js';
 import * as gltf from './gltf.js';
 export class Model {
-    constructor(model, buffers, images, legacyPerspective) {
+    constructor(model, buffers, images) {
         this.buffers = buffers;
         gltf.enrichBufferViews(model);
         this.bufferViews = model.bufferViews.map((bufferView, i) => new BufferView(bufferView, i, buffers, model.accessors));
@@ -25,15 +28,15 @@ export class Model {
             }
         }
         this.meshes = model.meshes.map((mesh, i) => new Mesh(mesh, i, this.accessors, this.materials));
-        this.cameras = (model.cameras ?? []).map(camera => Camera.create(camera, legacyPerspective));
+        this.cameras = (model.cameras ?? []).map(camera => newCamera(camera));
         const nodes = model.nodes.map((node, i) => utils.lazily(() => new Node(node, i, this.meshes, this.cameras, nodes)));
         this.nodes = nodes.map(node => node());
-        this.scenes = model.scenes.map((scene, i) => new Scene(scene, i, this.nodes, legacyPerspective));
+        this.scenes = model.scenes.map((scene, i) => new Scene(scene, i, this.nodes));
         this.scene = this.scenes[model.scene ?? 0];
     }
-    static async create(modelUri, legacyPerspective = false) {
+    static async create(modelUri) {
         const { model, buffers, images } = await gltf.fetchModel(modelUri);
-        return new Model(model, buffers, images, legacyPerspective);
+        return new Model(model, buffers, images);
     }
 }
 class IdentifiableObject {
@@ -42,7 +45,7 @@ class IdentifiableObject {
     }
 }
 export class Scene extends IdentifiableObject {
-    constructor(scene, i, nodes, legacyPerspective) {
+    constructor(scene, i, nodes) {
         super(`scene#${i}`);
         this.nodes = [];
         for (const node of scene.nodes) {
@@ -51,21 +54,19 @@ export class Scene extends IdentifiableObject {
         const ranges = this.nodes.map(node => node.range);
         const range = aetherX.union(ranges);
         this.range = aetherX.isOpen(range) ? [[-1, -1, -1], [1, 1, 1]] : range;
-        this.matrix = aetherX.centeringMatrix(this.range);
-        this.perspectives = collectScenePerspectives(this);
-        this.perspectives.push(defaultPerspective(legacyPerspective, this.matrix));
+        this.cameras = collectSceneCameras(this);
+        this.cameras.push(defaultCamera(this.range));
     }
 }
 export class Node extends IdentifiableObject {
     constructor(node, i, meshes, cameras, nodes) {
         super(`node#${i}`);
-        this.matrix = gltf.matrixOf(node);
-        this.antiMatrix = comatrix(this.matrix);
-        this.isIdentityMatrix = isIdentity(this.matrix);
+        this.pose = new Pose(gltf.matrixOf(node));
+        this.isIdentityMatrix = isIdentity(this.pose.matrix.mat4);
         this.cameras = node.camera !== undefined ? [cameras[node.camera]] : [];
         this.meshes = node.mesh !== undefined ? [meshes[node.mesh]] : [];
         this.children = node.children !== undefined ? node.children.map(child => nodes[child]()) : [];
-        this.range = aetherX.applyMatrixToRange(this.matrix, aetherX.union([
+        this.range = aetherX.applyMatrixToRange(this.pose.matrix.mat4, aetherX.union([
             aetherX.union(this.meshes.map(mesh => mesh.range)),
             aetherX.union(this.children.map(child => child.range))
         ]));
@@ -85,57 +86,6 @@ export class Sampler extends IdentifiableObject {
         this.minFilter = sampler.minFilter ?? WebGL2RenderingContext.LINEAR;
         this.wrapS = sampler.wrapS ?? WebGL2RenderingContext.REPEAT;
         this.wrapT = sampler.wrapT ?? WebGL2RenderingContext.REPEAT;
-    }
-}
-export class Perspective {
-    constructor(camera, matrix, modelMatrix = mat4.identity()) {
-        this.camera = camera;
-        this.matrix = matrix;
-        this.modelMatrix = modelMatrix;
-        this.antiMatrix = comatrix(matrix);
-    }
-}
-export class Camera {
-    constructor(zNear, zFar) {
-        this.zNear = zNear;
-        this.zFar = zFar;
-    }
-    static create(camera, legacy) {
-        return camera.type == "perspective"
-            ? new PerspectiveCamera(camera.perspective, legacy)
-            : new OrthographicCamera(camera.orthographic, legacy);
-    }
-}
-export class PerspectiveCamera extends Camera {
-    constructor(camera, legacy = false) {
-        super(camera.znear, camera.zfar ?? null);
-        this.projection = new PerspectiveProjection(this.zNear, this.zFar, true, legacy);
-        this.focalLength = 1.0 / Math.tan(0.5 * camera.yfov);
-        this.aspectRatio = camera.aspectRatio ?? 1.0;
-    }
-    matrix(aspectRatio = this.aspectRatio, mag = this.focalLength) {
-        return this.projection.matrix(mag, aspectRatio);
-    }
-    inverseMatrix(aspectRatio = this.aspectRatio, mag = this.focalLength) {
-        return this.projection.inverseMatrix(mag, aspectRatio);
-    }
-}
-/* TODO: Fix this! */
-export class OrthographicCamera extends Camera {
-    constructor(camera, legacy = false) {
-        super(camera.znear, camera.zfar);
-        this.camera = new PerspectiveCamera({
-            yfov: Math.atan2(1, Math.sqrt(camera.xmag * camera.ymag)),
-            znear: camera.znear,
-            zfar: camera.zfar,
-            aspectRatio: camera.ymag / camera.xmag
-        }, legacy);
-    }
-    matrix(aspectRatio = this.camera.aspectRatio, mag = this.camera.focalLength) {
-        return this.camera.matrix(aspectRatio, mag);
-    }
-    inverseMatrix(aspectRatio = this.camera.aspectRatio, mag = this.camera.focalLength) {
-        return this.camera.inverseMatrix(aspectRatio, mag);
     }
 }
 export class Mesh extends IdentifiableObject {
@@ -223,22 +173,36 @@ export class TextureInfo {
         this.texture = texture;
     }
 }
-function comatrix(matrix) {
-    const m = [...matrix];
-    m[3] = [0, 0, 0, 1];
-    return mat4.comatrix(m);
+function newCamera(camera, pose = {
+    position: Position.of(2, 2, 2),
+    target: Position.of(0, 0, 0),
+    upDirection: Direction.of(0, 1, 0)
+}) {
+    return new Camera(pose, camera.type === "perspective" ? {
+        focalLength: 1.0 / Math.tan(0.5 * camera.perspective.yfov),
+        aspectRatio: camera.perspective.aspectRatio,
+        depthRange: [camera.perspective.zfar ?? Number.POSITIVE_INFINITY, camera.perspective.znear]
+    } : {
+        focalLength: Math.min(camera.orthographic.xmag, camera.orthographic.ymag),
+        aspectRatio: camera.orthographic.xmag / camera.orthographic.ymag,
+        depthRange: [camera.orthographic.zfar, camera.orthographic.znear]
+    }, [1024, 1024]);
 }
-export function defaultPerspective(legacyPerspective = false, matrix = mat4.identity()) {
-    return new Perspective(defaultCamera(legacyPerspective), defaultViewMatrix(), matrix);
-}
-export function defaultCamera(legacyPerspective = false) {
-    return new PerspectiveCamera({
-        yfov: 2 * Math.atan(0.5),
-        znear: 1
-    }, legacyPerspective);
-}
-export function defaultViewMatrix() {
-    return mat4.lookAt([2, 2, 2]);
+export function defaultCamera(range = [[-1, -1, -1], [1, 1, 1]]) {
+    const [from, to] = range;
+    const max = Math.max(...vec3.map(vec3.sub(to, from), Math.abs));
+    const target = Position.of(...vec3.mix(0.5, from, to));
+    return newCamera({
+        type: "perspective",
+        perspective: {
+            yfov: 2 * Math.atan(0.5),
+            znear: max / 2
+        }
+    }, {
+        target,
+        position: target.plus(Direction.of(max, max, max)),
+        upDirection: Direction.of(0, 1, 0)
+    });
 }
 function sizeOf(accessor) {
     return elementSize(accessor.type) * componentSize(accessor.componentType);
@@ -267,21 +231,20 @@ function componentSize(componentType) {
         default: return utils.failure(`Unrecognized scalar type: ${componentType}`);
     }
 }
-function collectScenePerspectives(scene) {
-    const perspectives = [];
+function collectSceneCameras(scene) {
+    const cameras = [];
     for (const node of scene.nodes) {
-        collectNodePerspectives(node, mat4.identity(), perspectives);
+        collectNodeCameras(node, Matrix.identity(), cameras);
     }
-    return perspectives;
+    return cameras;
 }
-function collectNodePerspectives(node, parentMatrix, perspectives) {
-    const matrix = node.isIdentityMatrix ? parentMatrix : mat4.mul(parentMatrix, node.matrix);
-    if (node.cameras[0]) {
-        const m = mat4.orthogonal(mat4.inverse(matrix), true);
-        perspectives.push(new Perspective(node.cameras[0], m));
+function collectNodeCameras(node, parentMatrix, cameras) {
+    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix);
+    for (const camera of node.cameras) {
+        cameras.push(new Camera(matrix.orthogonal, camera.lens.descriptor, camera.raster.size));
     }
     for (const child of node.children) {
-        collectNodePerspectives(child, matrix, perspectives);
+        collectNodeCameras(child, matrix, cameras);
     }
 }
 //# sourceMappingURL=gltf.graph.js.map

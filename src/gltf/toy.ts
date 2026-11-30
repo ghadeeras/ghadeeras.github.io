@@ -1,13 +1,13 @@
-import type { Mat4, Vec2, Vec4 } from "aether";
-import { mat4, vec3 } from "aether";
+import * as aether from "aether";
 import * as gear from "gear";
-import { gltf } from "../djee/index.js";
+import { xrCompatible } from "webgxx";
+import { CameraRotationDragging, CameraSlidingDragging as CameraSlideDragging, ModelRotationDragging, ScaleDragging, ZoomDragging } from "./dragging.js";
+import { Camera, Direction, Matrix } from "../djee/index.js";
 import { Toy } from "../initializer.js";
 import * as dragging from "../utils/dragging.js";
 import { Palette2D } from "../utils/palette.js";
 import * as xr from "../utils/xr.js";
 import { newViewFactory, Scene, View } from "./view.js";
-import { xrCompatible } from "webgxx";
 
 type ModelIndexEntry = {
     name: string,
@@ -42,10 +42,8 @@ export async function init(wires: boolean = false) {
 type ToyDescriptor = typeof GLTFToy.descriptor
 
 type Snapshot = {
-    projectionMat: Mat4
-    viewMat: Mat4
-    modelMat: Mat4
-    lightPosition: Vec4
+    modelMat: Matrix
+    lightMat: Matrix
     cameraIndex: number;
     animationPaused: boolean;
 };
@@ -134,19 +132,18 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
     private readonly cameraElement = gear.required(document.getElementById("camera"))
     private readonly modelSelectorElement = gear.required(document.getElementById("model-selector")) as HTMLSelectElement
 
-    readonly rotationDragging = gear.loops.draggingTarget(gear.property(this.view, "modelMatrix"), dragging.RotationDragging.dragger(() => this.view.viewMatrix))
-    readonly translationDragging = gear.loops.draggingTarget(gear.property(this.view, "modelMatrix"), dragging.TranslationDragging.dragger(() => this.view.viewMatrix))
-    readonly scaleDragging = gear.loops.draggingTarget(gear.property(this.view, "modelMatrix"), dragging.ScaleDragging.dragger(4))
-    readonly zoomDragging = gear.loops.draggingTarget(gear.property(this, "projectionAndViewMatrices"), dragging.ZoomDragging.dragger(2))
+    readonly rotationDragging = ModelRotationDragging.of(this.view.modelPose, this.view.camera)
+    readonly translationDragging = CameraSlideDragging.of(this.view.camera)
+    readonly scaleDragging = ScaleDragging.of(this.view.modelPose, this.view.camera)
+    readonly zoomDragging = ZoomDragging.of(this.view.camera, 2)
     readonly colorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "modelColor"), positionToColor), dragging.positionDragging)
-    readonly lightPositionDragging = gear.loops.draggingTarget(gear.property(this, "lightMatrix"), dragging.RotationDragging.dragger(() => mat4.scaling(1, 1, -1)))
+    readonly lightPositionDragging = CameraRotationDragging.of(this.view.lightPose, this.view.camera)
     readonly roughnessFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "roughnessFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging)
     readonly metallicFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "metallicFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging)
 
-    private _perspectives: gltf.graph.Perspective[] = []
+    private _cameras: Camera[] = []
     private _modelIndex = 0
     private _cameraIndex = 0
-    private _model: gltf.graph.Model | null = null
 
     private xrSession: xr.XRealitySession | null = null
 
@@ -166,7 +163,6 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
         this.view.modelColor = [1, 1, 1, 1]
         this.view.roughnessFactor = 1.0
         this.view.metallicFactor = 1.0
-        this.lightMatrix = mat4.identity()
         if (xrSwitch && xrCompatible(this.view.device.wrapped)) {
             gear.required(document.getElementById("xr")).style.removeProperty("visibility")
         }
@@ -230,19 +226,6 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
     animate(): void {
     }
 
-    get projectionAndViewMatrices(): [Mat4, Mat4] {
-        return [this.view.projectionMatrix, this.view.viewMatrix];
-    }
-
-    set projectionAndViewMatrices([projectionMatrix, viewMatrix] : [Mat4, Mat4]) {
-        this.view.projectionMatrix = projectionMatrix
-        this.view.viewMatrix = viewMatrix
-    }
-
-    get projectionViewMatrix(): Mat4 {
-        return mat4.mul(this.view.projectionMatrix, this.view.viewMatrix);
-    }
-
     get modelIndex() {
         return this._modelIndex
     }
@@ -255,10 +238,9 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
         this.statusElement.innerText = "Loading Model ..."
         this.view.loadModel(uri)
             .then(model => {
-                this._model = model
                 this.statusElement.innerText = "Rendering Model ..."
-                this.cameraElement.innerText = `1 / ${model.scene.perspectives.length}`
-                this._perspectives = model.scene.perspectives
+                this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`
+                this._cameras = model.scene.cameras
                 this._cameraIndex = 0
             })
             .catch(reason => {
@@ -272,22 +254,11 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
     }
 
     set cameraIndex(i: number) {
-        this._cameraIndex = (i + this._perspectives.length) % this._perspectives.length
-        const perspective = this._perspectives[this._cameraIndex]
-        this.view.modelMatrix = perspective.modelMatrix
-        this.view.projectionMatrix = perspective.camera.matrix(this.view.aspectRatio, this.view.focalLength)
-        this.view.viewMatrix = perspective.matrix
-        this.cameraElement.innerText = `${this._cameraIndex + 1} / ${this._perspectives.length}`
+        this._cameraIndex = (i + this._cameras.length) % this._cameras.length
+        this.view.camera.copyFrom(this._cameras[this._cameraIndex])
+        this.cameraElement.innerText = `${this._cameraIndex + 1} / ${this._cameras.length}`
     }
     
-    get lightMatrix(): Mat4 {
-        return mat4.rotationBetween([0, 0, 1], vec3.from(this.view.lightPosition))
-    }
-
-    set lightMatrix(m : Mat4) {
-        this.view.lightPosition = m[2]
-    }
-
     private async toggleXR(controller: gear.loops.LoopController) {
         if (this.xrSwitch !== null) {
             if (this.xrSession !== null) {
@@ -342,7 +313,7 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
         });
     }
 
-    private xrMatrix = mat4.from([
+    private xrMatrix = Matrix.from([
         1, 0,  0.0, 0,
         0, 1,  0.0, 0,
         0, 0, -0.5, 0,
@@ -351,32 +322,29 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
 
     private xrRender(frames: xr.XRealityFrame[]) {
         const scenes = frames.map(frame => {
-            const projectionMat = mat4.mul(this.xrMatrix, mat4.from(frame.view.projectionMatrix));
-            const viewMat = mat4.from(frame.view.transform.inverse.matrix);
-            const modelMat = this._model ? this._model.scene.matrix : mat4.identity();
+            const camera = new Camera(
+                Matrix.from(frame.view.transform.matrix), 
+                this.xrMatrix.mul(Matrix.from(frame.view.projectionMatrix)), 
+                [frame.viewport.width, frame.viewport.height]
+            )
 
-            const poses = [...frame.wrapped.session.inputSources]
+            const matrices = [...frame.wrapped.session.inputSources]
                 .sort((s1, s2) => s1.handedness < s2.handedness ? 1 : s1.handedness == s2.handedness ? 0 : -1)
                 .map(s => frame.wrapped.getPose(s.targetRaySpace, frame.space))
                 .map((p, i) => p !== undefined 
-                    ? mat4.from(p.transform.matrix) 
-                    : mat4.translation([0, 0, i === 0 ? -2 : 100])
+                    ? Matrix.from(p.transform.matrix) 
+                    : Matrix.translation(0, 0, i === 0 ? -2 : 100)
                 )
-            const modelPose = poses[0] !== undefined 
-                ? mat4.mul(poses[0], mat4.scaling(0.125, 0.125, 0.125)) 
-                : mat4.translation([0, 0, -2])
-            const lightPose = poses[1] !== undefined 
-                ? mat4.mul(viewMat, poses[1]) 
-                : mat4.translation([0, 0, 100])
+            const modelMat = matrices[0] !== undefined 
+                ? matrices[0].mul(Matrix.scaling(0.125)) 
+                : Matrix.translation(0, 0, -2)
+            const lightMat = matrices[1] !== undefined 
+                ? camera.view.mul(matrices[1]) 
+                : Matrix.translation(0, 0, 100)
 
             return {
                 target: this.xrTarget,
-                state: {
-                    projectionMatrix: projectionMat,
-                    viewMatrix: viewMat,
-                    modelMatrix: mat4.mul(modelPose, modelMat),
-                    lightPosition: lightPose[3],
-                },
+                state: { camera, modelMat, lightMat },
                 viewport: [frame.viewport.x, frame.viewport.y, frame.viewport.width, frame.viewport.height]
             } satisfies Scene
         })
@@ -385,21 +353,17 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
 
     private snapshot(controller: gear.loops.LoopController): Snapshot {
         return {
-            projectionMat: this.view.projectionMatrix,
-            viewMat: this.view.viewMatrix,
-            modelMat: this.view.modelMatrix,
-            lightPosition: this.view.lightPosition,
             cameraIndex: this.cameraIndex,
+            modelMat: this.view.modelPose.matrix,
+            lightMat: this.view.lightPose.matrix,
             animationPaused: controller.animationPaused
         };
     }
 
     private restore(snapshot: Snapshot, controller: gear.loops.LoopController) {
-        this.view.projectionMatrix = snapshot.projectionMat;
-        this.view.viewMatrix = snapshot.viewMat;
-        this.view.modelMatrix = snapshot.modelMat;
-        this.view.lightPosition = snapshot.lightPosition;
         this.cameraIndex = snapshot.cameraIndex;
+        this.view.modelPose.matrix = snapshot.modelMat;
+        this.view.lightPose.matrix = snapshot.lightMat;
         controller.animationPaused = snapshot.animationPaused;
         this.view.resize()
         if (this.xrTarget !== undefined) {
@@ -423,12 +387,13 @@ function mapped<A>(property: gear.Property<A>, mapper: gear.Mapper<gear.loops.Po
     }
 }
 
-const redVec  : Vec2 = [-1, -1];
-const greenVec: Vec2 = [ 0,  1];
-const blueVec : Vec2 = [ 1, -1];
+const redVec  : aether.Vec2 = [-1, -1];
+const greenVec: aether.Vec2 = [ 0,  1];
+const blueVec : aether.Vec2 = [ 1, -1];
 const palette = new Palette2D(redVec, greenVec, blueVec)
 
-function positionToColor(vec: gear.loops.PointerPosition): Vec4 {
+function positionToColor(vec: gear.loops.PointerPosition): aether.Vec4 {
     const [red, green, blue] = palette.toColor(vec)
-    return [...vec3.scale([red, green, blue], 1 / Math.max(red, green, blue)), 1.0];
+    return [...aether.vec3.scale([red, green, blue], 1 / Math.max(red, green, blue)), 1.0];
 }
+

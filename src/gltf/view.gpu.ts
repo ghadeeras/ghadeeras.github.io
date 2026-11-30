@@ -1,12 +1,11 @@
-import type { Mat4 } from "aether";
 import { mat4, vec3, vec4 } from "aether";
+import { error } from "gear";
 import * as gpu from "lumen";
 import { glWebGPU } from "webgxx";
 import { gltfMaterialsStruct } from "../djee/gltf.gpu.js";
 import { GLTFRenderer } from "../djee/gltf/gltf.renderer.js";
-import { gltf, gltf_gpu } from "../djee/index.js";
+import { Camera, gltf, gltf_gpu, Matrix, Pose } from "../djee/index.js";
 import { Scene, View, ViewFactory } from "./view.js";
-import { error } from "gear";
 
 export type ModelIndexEntry = {
     name: string,
@@ -65,10 +64,16 @@ export class GPUView implements View {
     private rendererFactory: gltf_gpu.GPURendererFactory
     private renderer: GLTFRenderer<any, any, any, any, any, any, any> | null = null
 
-    private _viewMatrix = mat4.identity()
-    private _modelMatrix = mat4.identity()
-
-    private perspective: gltf.graph.Perspective = gltf.graph.defaultPerspective()
+    private _modelPose = new Pose(new Matrix(mat4.identity()), 
+        pose => this.setModelViewMatrix(pose.matrix, this.camera.view)
+    )
+    private _lightPose = new Pose(new Matrix(mat4.scaling(1, -1, -1)), 
+        pose => this.uniforms.lightPos = pose.position.asDirection().length !== 0 ? pose.matrix.mat4[3] : vec4.scale(pose.matrix.mat4[2], -1)
+    )
+    private _camera: Camera = gltf.graph.defaultCamera().clone(
+        camera => this.setModelViewMatrix(this.modelPose.matrix, camera.view),
+        camera => this.uniforms.projectionMat = camera.projection.mat4
+    )  
 
     constructor(
         readonly device: gpu.Device,
@@ -140,17 +145,7 @@ export class GPUView implements View {
             },
         })
 
-        this.depthState = this.depthTexture.depthState({ depthCompare: "greater" })    
-    }
-
-    get aspectRatio(): number {
-        return this.gpuCanvas.element.width / this.gpuCanvas.element.height;
-    }
-
-    get focalLength() {
-        const m = this.projectionMatrix
-        const fl = Math.max(m[0][0], m[1][1]);
-        return fl > 0 ? fl : 2
+        this.depthState = this.depthTexture.depthState({ depthCompare: "greater" })
     }
 
     get canvas(): HTMLCanvasElement {
@@ -161,14 +156,6 @@ export class GPUView implements View {
         this.uniforms.material.baseColorFactor = color
     }
 
-    get lightPosition() {
-        return this.uniforms.lightPos
-    }
-
-    set lightPosition(p: [number, number, number, number]) {
-        this.uniforms.lightPos = p
-    }
-
     set roughnessFactor(r: number) {
         this.uniforms.material.roughnessFactor = r
     }
@@ -177,44 +164,27 @@ export class GPUView implements View {
         this.uniforms.material.metallicFactor = m
     }
 
-    get projectionMatrix() {
-        return this.uniforms.projectionMat
+    get camera(): Camera {
+        return this._camera
     }
 
-    set projectionMatrix(m: Mat4) {
-        this.uniforms.projectionMat = m
+    get modelPose() {
+        return this._modelPose
     }
 
-    get viewMatrix() {
-        return this._viewMatrix
+    get lightPose() {
+        return this._lightPose
     }
 
-    set viewMatrix(m: Mat4) {
-        this._viewMatrix = m
-        this.resetModelViewMatrix();
-    }
-
-    get modelMatrix() {
-        return this._modelMatrix
-    }
-
-    set modelMatrix(m: Mat4) {
-        this._modelMatrix = m
-        this.resetModelViewMatrix();
-    }
-
-    private resetModelViewMatrix() {
-        const mvMat = mat4.mul(this._viewMatrix, this._modelMatrix);
+    private setModelViewMatrix(modelMat: Matrix, view: Matrix) {
+        const mvMat = mat4.mul(view.mat4, modelMat.mat4);
         this.uniforms.mat = { normals: mvMat, positions: mvMat };
     }
 
     async loadModel(modelUri: string): Promise<gltf.graph.Model> {
         const model = await gltf.graph.Model.create(modelUri);
-        this.perspective = model.scene.perspectives[0]
-        this.projectionMatrix = this.perspective.camera.matrix(this.aspectRatio)
-        this.viewMatrix = this.perspective.matrix
-        this.modelMatrix = this.perspective.modelMatrix
-        this.resetModelViewMatrix()
+        this.camera.copyFrom(model.scene.cameras[0])
+        this.modelPose.matrix = new Matrix(mat4.identity())
         if (this.renderer !== null) {
             this.renderer.destroy();
             this.renderer = null;
@@ -243,7 +213,7 @@ export class GPUView implements View {
     resize() {
         this.gpuCanvas.resize();
         this.depthTexture.size = this.gpuCanvas.size;
-        this.projectionMatrix = this.perspective.camera.matrix(this.aspectRatio, this.focalLength)
+        this.camera.raster.size = [this.gpuCanvas.element.width, this.gpuCanvas.element.height]
     }
 
     draw(scenes: Scene[] = [{}]) {
@@ -251,10 +221,9 @@ export class GPUView implements View {
             const scene = scenes[i]
             const viewport = scene.viewport ?? [0, 0, this.canvas.width, this.canvas.height]
             if (scene.state !== undefined) {
-                this.projectionMatrix = scene.state.projectionMatrix
-                this.viewMatrix = scene.state.viewMatrix
-                this.modelMatrix = scene.state.modelMatrix
-                this.lightPosition = scene.state.lightPosition
+                this.camera.copyFrom(scene.state.camera, false)
+                this.modelPose.matrix = scene.state.modelMat
+                this.lightPose.matrix = scene.state.lightMat
                 this.uniformsBuffer.sync()
             }
             this.clock.setData(gpu.u32.view([Math.round(Math.random() * 0xFFFFFFFF) | 1]))

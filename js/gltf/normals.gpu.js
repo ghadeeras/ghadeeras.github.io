@@ -1,6 +1,6 @@
 import { mat4 } from "aether";
 import * as gpu from "lumen";
-import { gltf, gltf_gpu } from "../djee/index.js";
+import { gltf, gltf_gpu, Matrix, Pose } from "../djee/index.js";
 const uniformsStruct = gpu.struct({
     mat: gpu.struct({
         positions: gpu.mat4x4,
@@ -13,15 +13,16 @@ export class NormalsRenderer {
         this.shaderModule = shaderModule;
         this.depthTexture = depthTexture;
         this.renderer = null;
-        this._viewMatrix = mat4.identity();
-        this._modelMatrix = mat4.identity();
-        this.perspective = gltf.graph.defaultPerspective();
+        this._modelPose = new Pose(new Matrix(mat4.identity()), pose => this.setModelViewMatrix(pose.matrix, this.camera.view));
+        this._lightPose = new Pose(new Matrix(mat4.identity()));
+        this._camera = gltf.graph.defaultCamera().clone(camera => this.setModelViewMatrix(this.modelPose.matrix, camera.view), camera => this.uniforms.projectionMat = camera.projection.mat4);
         this.device = shaderModule.device;
-        this.uniforms = this.device.syncBuffer({
+        this.uniformsBuffer = this.device.syncBuffer({
             label: "uniforms",
             usage: ["UNIFORM"],
             size: uniformsStruct.paddedSize
         });
+        this.uniforms = this.uniformsBuffer.as(uniformsStruct);
         const uniformsGroupLayout = this.device.wrapped.createBindGroupLayout({
             entries: [{
                     binding: 0,
@@ -35,7 +36,7 @@ export class NormalsRenderer {
             layout: uniformsGroupLayout,
             entries: [{
                     binding: 0,
-                    resource: this.uniforms.asBindingResource()
+                    resource: this.uniformsBuffer.asBindingResource()
                 }]
         });
         this.rendererFactory = new gltf_gpu.GPURendererFactory(this.device, 1, 2, { POSITION: 0, NORMAL: 1 }, (layouts, primitiveState) => this.primitivePipeline(layouts, primitiveState));
@@ -45,47 +46,23 @@ export class NormalsRenderer {
         this.fragmentState = this.shaderModule.fragmentState("f_main", ["rgba32float"]);
         this.depthState = this.depthTexture.depthState({ depthCompare: "greater" });
     }
-    get aspectRatio() {
-        const m = this.projectionMatrix;
-        const [sx, sy] = [m[0][0], m[1][1]];
-        return sx === sy ? 1 : sy / sx;
+    get camera() {
+        return this._camera;
     }
-    get focalLength() {
-        const m = this.projectionMatrix;
-        const fl = Math.max(m[0][0], m[1][1]);
-        return fl > 0 ? fl : 2;
+    get modelPose() {
+        return this._modelPose;
     }
-    get projectionMatrix() {
-        return this.uniforms.get(uniformsStruct.members.projectionMat);
+    get lightPose() {
+        return this._lightPose;
     }
-    set projectionMatrix(m) {
-        this.uniforms.set(uniformsStruct.members.projectionMat, m);
-    }
-    get viewMatrix() {
-        return this._viewMatrix;
-    }
-    set viewMatrix(m) {
-        this._viewMatrix = m;
-        this.resetModelViewMatrix();
-    }
-    get modelMatrix() {
-        return this._modelMatrix;
-    }
-    set modelMatrix(m) {
-        this._modelMatrix = m;
-        this.resetModelViewMatrix();
-    }
-    resetModelViewMatrix() {
-        const mvMat = mat4.mul(this._viewMatrix, this._modelMatrix);
-        this.uniforms.set(uniformsStruct.members.mat, { normals: mvMat, positions: mvMat });
+    setModelViewMatrix(modelMat, view) {
+        const mvMat = mat4.mul(view.mat4, modelMat.mat4);
+        this.uniforms.mat = { normals: mvMat, positions: mvMat };
     }
     async loadModel(modelUri) {
         const model = await gltf.graph.Model.create(modelUri);
-        this.perspective = model.scene.perspectives[0];
-        this.projectionMatrix = this.perspective.camera.matrix(this.aspectRatio);
-        this._viewMatrix = this.perspective.matrix;
-        this._modelMatrix = this.perspective.modelMatrix;
-        this.resetModelViewMatrix();
+        this.camera.copyFrom(model.scene.cameras[0]);
+        this.modelPose.matrix = new Matrix(mat4.identity());
         if (this.renderer !== null) {
             this.renderer.destroy();
             this.renderer = null;
@@ -104,7 +81,8 @@ export class NormalsRenderer {
     }
     resize(width, height) {
         this.depthTexture.size = { width, height };
-        this.projectionMatrix = this.perspective.camera.matrix(width / height, this.focalLength);
+        this._camera.raster.size = [width, height];
+        this.setModelViewMatrix(this.modelPose.matrix, this.camera.view);
     }
     render(encoder, attachment) {
         const passDescriptor = {

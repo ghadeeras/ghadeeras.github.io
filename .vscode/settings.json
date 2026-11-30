@@ -1,11 +1,13 @@
 {
     "cSpell.words": [
+        "comatrix",
         "Denoise",
         "Denoiser",
         "Denoising",
         "Djee",
         "gltf",
-        "webgpu"
+        "webgpu",
+        "Zoomer"
     ],
     "deno.lint": true,
     "emojisense.languages": {

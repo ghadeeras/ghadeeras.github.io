@@ -1,9 +1,9 @@
-import type { Mat4, Vec4 } from "aether"
+import type { Vec4 } from "aether"
 import * as gear from "gear"
+import { Device } from "lumen"
 import * as dgee from '../djee/index.js'
 import * as gpuView from "./view.gpu.js"
 import * as gpuWiresView from "./view.wires.gpu.js"
-import { Device } from "lumen"
 
 export interface View {
 
@@ -13,23 +13,17 @@ export interface View {
     
     draw(scenes?: Scene[]): void
 
-    projectionMatrix: Mat4
+    readonly camera: dgee.Camera
 
-    viewMatrix: Mat4
+    readonly modelPose: dgee.Pose
 
-    modelMatrix: Mat4
+    readonly lightPose: dgee.Pose
 
     readonly canvas: HTMLCanvasElement
 
     readonly device: Device
 
-    readonly aspectRatio: number
-
-    readonly focalLength: number
-
     set modelColor(color: Vec4)
-
-    set lightPosition(p: Vec4)
 
     set roughnessFactor(s: number)
 
@@ -39,10 +33,9 @@ export interface View {
 
 export type Scene = {
     state?: {
-        projectionMatrix: Mat4
-        viewMatrix: Mat4
-        modelMatrix: Mat4
-        lightPosition: Vec4
+        camera: dgee.Camera
+        modelMat: dgee.Matrix
+        lightMat: dgee.Matrix
     }
     viewport?: [number, number, number, number]
     target?: {

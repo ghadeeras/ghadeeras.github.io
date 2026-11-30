@@ -1,4 +1,3 @@
-import type { Mat4 } from "aether";
 import * as gpu from "lumen";
 import { NormalsFilter } from "./filter.gpu.js";
 import { NormalsRenderer } from "./normals.gpu.js";
@@ -24,18 +23,7 @@ export class GPUView implements View {
         return this.gpuCanvas.device
     }
 
-    get aspectRatio(): number {
-        return this.normalsRenderer.aspectRatio;
-    }
-
-    get focalLength() {
-        return this.normalsRenderer.focalLength
-    }
-
     set modelColor(color: [number, number, number, number]) {
-    }
-
-    set lightPosition(p: [number, number, number, number]) {
     }
 
     set lightRadius(r: number) {
@@ -50,28 +38,16 @@ export class GPUView implements View {
     set fogginess(f: number) {
     }
 
-    get projectionMatrix() {
-        return this.normalsRenderer.projectionMatrix
+    get camera() {
+        return this.normalsRenderer.camera
     }
 
-    set projectionMatrix(m: Mat4) {
-        this.normalsRenderer.projectionMatrix = m
+    get modelPose() {
+        return this.normalsRenderer.modelPose
     }
 
-    get viewMatrix() {
-        return this.normalsRenderer.viewMatrix
-    }
-
-    set viewMatrix(m: Mat4) {
-        this.normalsRenderer.viewMatrix = m
-    }
-
-    get modelMatrix() {
-        return this.normalsRenderer.modelMatrix
-    }
-
-    set modelMatrix(m: Mat4) {
-        this.normalsRenderer.modelMatrix = m
+    get lightPose() {
+        return this.normalsRenderer.lightPose
     }
 
     resize(): void {
@@ -100,7 +76,7 @@ export async function newViewFactory(canvasId: string): Promise<ViewFactory> {
     })
     return () => {
         const normalsRenderer = new NormalsRenderer(modules.normalsShaderModule, canvas.depthTexture())
-        const normalsFilter = new NormalsFilter(modules.filterShaderModule, canvas.size, canvas.format, normalsRenderer.uniforms.gpuBuffer)
+        const normalsFilter = new NormalsFilter(modules.filterShaderModule, canvas.size, canvas.format, normalsRenderer.uniformsBuffer.gpuBuffer)
         return new GPUView(normalsRenderer, normalsFilter, canvas)
     }
 }

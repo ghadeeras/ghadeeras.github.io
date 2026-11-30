@@ -1,4 +1,5 @@
-import { mat4, quat } from "aether";
+import { quat } from "aether";
+import { Matrix } from "../space.js";
 import { failure } from "../utils.js";
 export async function fetchModel(modelUri) {
     const response = await fetch(modelUri, { mode: "cors" });
@@ -46,16 +47,16 @@ async function fetchImageBitmap(image, bufferViews, buffers, baseUri) {
 }
 export function matrixOf(node) {
     let matrix = node.matrix !== undefined ?
-        mat4.from(node.matrix) :
-        mat4.identity();
+        Matrix.from(node.matrix) :
+        Matrix.identity();
     matrix = node.translation !== undefined ?
-        mat4.mul(matrix, mat4.translation(node.translation)) :
+        matrix.mul(Matrix.translation(...node.translation)) :
         matrix;
     matrix = node.rotation !== undefined ?
-        mat4.mul(matrix, quat.toMat4(node.rotation)) :
+        matrix.mul(new Matrix(quat.toMat4(node.rotation))) :
         matrix;
     matrix = node.scale !== undefined ?
-        mat4.mul(matrix, mat4.scaling(...node.scale)) :
+        matrix.mul(Matrix.scaling(...node.scale)) :
         matrix;
     return matrix;
 }

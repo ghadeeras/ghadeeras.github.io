@@ -1,10 +1,12 @@
-import { mat4, vec3 } from "aether";
+import * as aether from "aether";
 import * as gear from "gear";
+import { xrCompatible } from "webgxx";
+import { CameraRotationDragging, CameraSlidingDragging as CameraSlideDragging, ModelRotationDragging, ScaleDragging, ZoomDragging } from "./dragging.js";
+import { Camera, Matrix } from "../djee/index.js";
 import * as dragging from "../utils/dragging.js";
 import { Palette2D } from "../utils/palette.js";
 import * as xr from "../utils/xr.js";
 import { newViewFactory } from "./view.js";
-import { xrCompatible } from "webgxx";
 export const gitHubRepo = "ghadeeras.github.io/tree/master/src/gltf";
 export const huds = {
     "monitor": "monitor-button"
@@ -30,20 +32,19 @@ class GLTFToy {
         this.statusElement = gear.required(document.getElementById("status"));
         this.cameraElement = gear.required(document.getElementById("camera"));
         this.modelSelectorElement = gear.required(document.getElementById("model-selector"));
-        this.rotationDragging = gear.loops.draggingTarget(gear.property(this.view, "modelMatrix"), dragging.RotationDragging.dragger(() => this.view.viewMatrix));
-        this.translationDragging = gear.loops.draggingTarget(gear.property(this.view, "modelMatrix"), dragging.TranslationDragging.dragger(() => this.view.viewMatrix));
-        this.scaleDragging = gear.loops.draggingTarget(gear.property(this.view, "modelMatrix"), dragging.ScaleDragging.dragger(4));
-        this.zoomDragging = gear.loops.draggingTarget(gear.property(this, "projectionAndViewMatrices"), dragging.ZoomDragging.dragger(2));
+        this.rotationDragging = ModelRotationDragging.of(this.view.modelPose, this.view.camera);
+        this.translationDragging = CameraSlideDragging.of(this.view.camera);
+        this.scaleDragging = ScaleDragging.of(this.view.modelPose, this.view.camera);
+        this.zoomDragging = ZoomDragging.of(this.view.camera, 2);
         this.colorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "modelColor"), positionToColor), dragging.positionDragging);
-        this.lightPositionDragging = gear.loops.draggingTarget(gear.property(this, "lightMatrix"), dragging.RotationDragging.dragger(() => mat4.scaling(1, 1, -1)));
+        this.lightPositionDragging = CameraRotationDragging.of(this.view.lightPose, this.view.camera);
         this.roughnessFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "roughnessFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging);
         this.metallicFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "metallicFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging);
-        this._perspectives = [];
+        this._cameras = [];
         this._modelIndex = 0;
         this._cameraIndex = 0;
-        this._model = null;
         this.xrSession = null;
-        this.xrMatrix = mat4.from([
+        this.xrMatrix = Matrix.from([
             1, 0, 0.0, 0,
             0, 1, 0.0, 0,
             0, 0, -0.5, 0,
@@ -64,7 +65,6 @@ class GLTFToy {
         this.view.modelColor = [1, 1, 1, 1];
         this.view.roughnessFactor = 1.0;
         this.view.metallicFactor = 1.0;
-        this.lightMatrix = mat4.identity();
         if (xrSwitch && xrCompatible(this.view.device.wrapped)) {
             gear.required(document.getElementById("xr")).style.removeProperty("visibility");
         }
@@ -115,16 +115,6 @@ class GLTFToy {
     }
     animate() {
     }
-    get projectionAndViewMatrices() {
-        return [this.view.projectionMatrix, this.view.viewMatrix];
-    }
-    set projectionAndViewMatrices([projectionMatrix, viewMatrix]) {
-        this.view.projectionMatrix = projectionMatrix;
-        this.view.viewMatrix = viewMatrix;
-    }
-    get projectionViewMatrix() {
-        return mat4.mul(this.view.projectionMatrix, this.view.viewMatrix);
-    }
     get modelIndex() {
         return this._modelIndex;
     }
@@ -136,10 +126,9 @@ class GLTFToy {
         this.statusElement.innerText = "Loading Model ...";
         this.view.loadModel(uri)
             .then(model => {
-            this._model = model;
             this.statusElement.innerText = "Rendering Model ...";
-            this.cameraElement.innerText = `1 / ${model.scene.perspectives.length}`;
-            this._perspectives = model.scene.perspectives;
+            this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`;
+            this._cameras = model.scene.cameras;
             this._cameraIndex = 0;
         })
             .catch(reason => {
@@ -151,18 +140,9 @@ class GLTFToy {
         return this._cameraIndex;
     }
     set cameraIndex(i) {
-        this._cameraIndex = (i + this._perspectives.length) % this._perspectives.length;
-        const perspective = this._perspectives[this._cameraIndex];
-        this.view.modelMatrix = perspective.modelMatrix;
-        this.view.projectionMatrix = perspective.camera.matrix(this.view.aspectRatio, this.view.focalLength);
-        this.view.viewMatrix = perspective.matrix;
-        this.cameraElement.innerText = `${this._cameraIndex + 1} / ${this._perspectives.length}`;
-    }
-    get lightMatrix() {
-        return mat4.rotationBetween([0, 0, 1], vec3.from(this.view.lightPosition));
-    }
-    set lightMatrix(m) {
-        this.view.lightPosition = m[2];
+        this._cameraIndex = (i + this._cameras.length) % this._cameras.length;
+        this.view.camera.copyFrom(this._cameras[this._cameraIndex]);
+        this.cameraElement.innerText = `${this._cameraIndex + 1} / ${this._cameras.length}`;
     }
     async toggleXR(controller) {
         if (this.xrSwitch !== null) {
@@ -216,29 +196,22 @@ class GLTFToy {
     }
     xrRender(frames) {
         const scenes = frames.map(frame => {
-            const projectionMat = mat4.mul(this.xrMatrix, mat4.from(frame.view.projectionMatrix));
-            const viewMat = mat4.from(frame.view.transform.inverse.matrix);
-            const modelMat = this._model ? this._model.scene.matrix : mat4.identity();
-            const poses = [...frame.wrapped.session.inputSources]
+            const camera = new Camera(Matrix.from(frame.view.transform.matrix), this.xrMatrix.mul(Matrix.from(frame.view.projectionMatrix)), [frame.viewport.width, frame.viewport.height]);
+            const matrices = [...frame.wrapped.session.inputSources]
                 .sort((s1, s2) => s1.handedness < s2.handedness ? 1 : s1.handedness == s2.handedness ? 0 : -1)
                 .map(s => frame.wrapped.getPose(s.targetRaySpace, frame.space))
                 .map((p, i) => p !== undefined
-                ? mat4.from(p.transform.matrix)
-                : mat4.translation([0, 0, i === 0 ? -2 : 100]));
-            const modelPose = poses[0] !== undefined
-                ? mat4.mul(poses[0], mat4.scaling(0.125, 0.125, 0.125))
-                : mat4.translation([0, 0, -2]);
-            const lightPose = poses[1] !== undefined
-                ? mat4.mul(viewMat, poses[1])
-                : mat4.translation([0, 0, 100]);
+                ? Matrix.from(p.transform.matrix)
+                : Matrix.translation(0, 0, i === 0 ? -2 : 100));
+            const modelMat = matrices[0] !== undefined
+                ? matrices[0].mul(Matrix.scaling(0.125))
+                : Matrix.translation(0, 0, -2);
+            const lightMat = matrices[1] !== undefined
+                ? camera.view.mul(matrices[1])
+                : Matrix.translation(0, 0, 100);
             return {
                 target: this.xrTarget,
-                state: {
-                    projectionMatrix: projectionMat,
-                    viewMatrix: viewMat,
-                    modelMatrix: mat4.mul(modelPose, modelMat),
-                    lightPosition: lightPose[3],
-                },
+                state: { camera, modelMat, lightMat },
                 viewport: [frame.viewport.x, frame.viewport.y, frame.viewport.width, frame.viewport.height]
             };
         });
@@ -246,20 +219,16 @@ class GLTFToy {
     }
     snapshot(controller) {
         return {
-            projectionMat: this.view.projectionMatrix,
-            viewMat: this.view.viewMatrix,
-            modelMat: this.view.modelMatrix,
-            lightPosition: this.view.lightPosition,
             cameraIndex: this.cameraIndex,
+            modelMat: this.view.modelPose.matrix,
+            lightMat: this.view.lightPose.matrix,
             animationPaused: controller.animationPaused
         };
     }
     restore(snapshot, controller) {
-        this.view.projectionMatrix = snapshot.projectionMat;
-        this.view.viewMatrix = snapshot.viewMat;
-        this.view.modelMatrix = snapshot.modelMat;
-        this.view.lightPosition = snapshot.lightPosition;
         this.cameraIndex = snapshot.cameraIndex;
+        this.view.modelPose.matrix = snapshot.modelMat;
+        this.view.lightPose.matrix = snapshot.lightMat;
         controller.animationPaused = snapshot.animationPaused;
         this.view.resize();
         if (this.xrTarget !== undefined) {
@@ -362,6 +331,6 @@ const blueVec = [1, -1];
 const palette = new Palette2D(redVec, greenVec, blueVec);
 function positionToColor(vec) {
     const [red, green, blue] = palette.toColor(vec);
-    return [...vec3.scale([red, green, blue], 1 / Math.max(red, green, blue)), 1.0];
+    return [...aether.vec3.scale([red, green, blue], 1 / Math.max(red, green, blue)), 1.0];
 }
 //# sourceMappingURL=toy.js.map
