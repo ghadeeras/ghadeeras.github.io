@@ -1,12 +1,12 @@
 import * as aether from "aether";
 import * as gear from "gear";
 import { xrCompatible } from "webgxx";
-import { CameraRotationDragging, CameraSlidingDragging as CameraSlideDragging, ModelRotationDragging, ScaleDragging, ZoomDragging } from "./dragging.js";
-import { Camera, Direction, Matrix } from "../djee/index.js";
+import { Camera, Matrix } from "../djee/index.js";
 import { Toy } from "../initializer.js";
 import * as dragging from "../utils/dragging.js";
 import { Palette2D } from "../utils/palette.js";
 import * as xr from "../utils/xr.js";
+import { CameraRotationDragging, CameraSlidingDragging as CameraSlideDragging, ModelRotationDragging, ScaleDragging, ZoomDragging } from "./dragging.js";
 import { newViewFactory, Scene, View } from "./view.js";
 
 type ModelIndexEntry = {
@@ -141,6 +141,7 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
     readonly roughnessFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "roughnessFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging)
     readonly metallicFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "metallicFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging)
 
+    private _modelCenteringMatrix = Matrix.identity()
     private _cameras: Camera[] = []
     private _modelIndex = 0
     private _cameraIndex = 0
@@ -204,7 +205,7 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
                 previousModel: { onPressed: () => this.modelIndex++ },
                 nextCamera: { onPressed: () => this.cameraIndex++ }, 
                 previousCamera: { onPressed: () => this.cameraIndex-- },
-                xr: { onPressed: () => this.toggleXR(controller) },
+                xr: { onReleased: () => this.toggleXR(controller) },
             }
         }
     }
@@ -240,6 +241,7 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
             .then(model => {
                 this.statusElement.innerText = "Rendering Model ..."
                 this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`
+                this._modelCenteringMatrix = model.scene.centeringMatrix
                 this._cameras = model.scene.cameras
                 this._cameraIndex = 0
             })
@@ -336,7 +338,7 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
                     : Matrix.translation(0, 0, i === 0 ? -2 : 100)
                 )
             const modelMat = matrices[0] !== undefined 
-                ? matrices[0].mul(Matrix.scaling(0.125)) 
+                ? matrices[0].mul(Matrix.scaling(0.125)).mul(this._modelCenteringMatrix) 
                 : Matrix.translation(0, 0, -2)
             const lightMat = matrices[1] !== undefined 
                 ? camera.view.mul(matrices[1]) 

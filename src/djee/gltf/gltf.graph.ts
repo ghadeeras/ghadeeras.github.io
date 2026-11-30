@@ -1,5 +1,5 @@
-import type { Mat4, Vec3, Vec4 } from "aether"
-import { isIdentity, mat4, vec3, vec4 } from "aether"
+import type { Vec3, Vec4 } from "aether"
+import { isIdentity, mat3, mat4, vec3, vec4 } from "aether"
 import * as aetherX from '../../utils/aether.js'
 import { Camera } from "../camera.js"
 import { Pose, PoseDescriptor } from "../pose.js"
@@ -83,6 +83,7 @@ export class Scene extends IdentifiableObject {
     readonly nodes: Node[] = []
     readonly range: aetherX.Range3D
     readonly cameras: Camera[]
+    readonly centeringMatrix: Matrix
 
     constructor(scene: gltf.Scene, i: number, nodes: Node[]) {
         super(`scene#${i}`)
@@ -94,6 +95,7 @@ export class Scene extends IdentifiableObject {
         this.range = aetherX.isOpen(range) ? [[-1, -1, -1], [1, 1, 1]] : range
         this.cameras = collectSceneCameras(this)
         this.cameras.push(defaultCamera(this.range))
+        this.centeringMatrix = centeringMatrix(range)
     }
 
 }
@@ -293,6 +295,14 @@ export class TextureInfo {
 
     constructor(readonly texCoord: number, readonly texture: Texture) {}
 
+}
+
+function centeringMatrix(range: aetherX.Range3D) {
+    const [from, to] = range
+    const max = Math.max(...vec3.map(vec3.sub(to, from), Math.abs))
+    const s = 2 / max
+    const center = vec3.mix(0.5, from, to)
+    return new Matrix(mat4.affine(mat3.scaling(s, s, s), vec3.scale(center, -s)))
 }
 
 function newCamera(

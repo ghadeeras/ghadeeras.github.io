@@ -1,4 +1,4 @@
-import { isIdentity, vec3, vec4 } from "aether";
+import { isIdentity, mat3, mat4, vec3, vec4 } from "aether";
 import * as aetherX from '../../utils/aether.js';
 import { Camera } from "../camera.js";
 import { Pose } from "../pose.js";
@@ -56,6 +56,7 @@ export class Scene extends IdentifiableObject {
         this.range = aetherX.isOpen(range) ? [[-1, -1, -1], [1, 1, 1]] : range;
         this.cameras = collectSceneCameras(this);
         this.cameras.push(defaultCamera(this.range));
+        this.centeringMatrix = centeringMatrix(range);
     }
 }
 export class Node extends IdentifiableObject {
@@ -172,6 +173,13 @@ export class TextureInfo {
         this.texCoord = texCoord;
         this.texture = texture;
     }
+}
+function centeringMatrix(range) {
+    const [from, to] = range;
+    const max = Math.max(...vec3.map(vec3.sub(to, from), Math.abs));
+    const s = 2 / max;
+    const center = vec3.mix(0.5, from, to);
+    return new Matrix(mat4.affine(mat3.scaling(s, s, s), vec3.scale(center, -s)));
 }
 function newCamera(camera, pose = {
     position: Position.of(2, 2, 2),
