@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1">
+        <title>Springs</title>
+        <link type="text/css" rel="stylesheet" href="/index.css" />
+        <style>
+            :root {
+                color-scheme: dark;
+            }
+        </style>
+        <script type="importmap">
+            {
+              "imports": {
+                "lumen": "/node_modules/lumen/lib/index.js",
+                "aether": "/node_modules/aether/lib/index.js",
+                "gear": "/node_modules/gear/lib/index.js",
+                "webgxx": "/node_modules/webgxx/lib/index.js"
+              }
+            }
+        </script>          
+        <script type="module">
+            import * as toy from "../js/springs/toy.js"
+            import init from "../js/initializer.js"
+            init(toy);
+        </script>
+    </head>
+    <body>
+        <div class="menu">
+            <div class="items">
+                <div id="logo" title="Ghadeer's Playcloud"></div>
+                <div id="controls-button" title="Controls"></div>
+                <div id="about-button" title="About / Info"></div>
+                <div id="monitor-button" title="Monitor"></div>
+            </div>
+            <div class="links">
+                <div id="github" title="Fork me!"></div>
+                <div id="linkedin" title="Contact me!"></div>
+                <div id="mastodon" title="Follow me!"></div>
+                <div id="youtube" title="Subscribe to my channel!"></div>
+            </div>
+        </div>
+        <div class="tiles">
+            <div style="width: 96.875%; height: 96.875%;">
+                <canvas id="canvas" style="cursor: all-scroll; width: 100%; height: 100%;"></canvas>
+                <div id="monitor" class="hud top-right">
+                    <div>
+                        <table>
+                            <tr><th>FPS</th><td><span id="fps-watch">0</span></td></tr>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="about" class="hud">
+            <div>
+                <h1>Springs</h1>
+                <p>
+                    A simple particle-system simulation of a fabric/cloth/net woven from springy fibres. 
+                    This uses no GPU acceleration. All computations are done on the CPU in a single-thread. 
+                    The graphics also just use canvas 2d context.
+                    It is meant as a proof-of-concept for a kind of a simple pull-based reactive programming JS module. 
+                </p>
+            </div>
+        </div>
+        <div id="controls" class="hud">
+            <div>
+                <h1>The Controls</h1>
+                Drag the net with the mouse pointer and release it to see its springy reaction.
+            </div>
+        </div>
+    </body>
+</html>
