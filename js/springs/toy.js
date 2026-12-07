@@ -57,13 +57,12 @@ class SpringsToy {
             for (let j = 0; j < this.rows; j++) {
                 const p = this.particles[i][j];
                 if (p.pinned) {
-                    p.position.retain();
-                    p.velocity.futureValue = [0, 0];
-                    p.acceleration.futureValue = [0, 0];
                     continue;
                 }
                 const s = this.springs[i][j];
-                p.acceleration.futureValue = s.acceleration.value;
+                if (p.acceleration.time <= s.acceleration.time) {
+                    p.acceleration.futureValue = s.acceleration.value;
+                }
             }
         }
         this.simulate();
@@ -160,6 +159,12 @@ class Particle {
             .structure(() => ({ a: this.acceleration, v: this.velocity, dt: this.deltaTime }))
             .mappedTo(({ a, v, dt }, p) => vec2.add(vec2.scale(vec2.add(vec2.scale(a, 0.5 * dt), v), dt), p ?? position));
     }
+    pin() {
+        this.pinned = true;
+        this.position.retain();
+        this.velocity.futureValue = [0, 0];
+        this.acceleration.futureValue = [0, 0];
+    }
 }
 class Spring {
     constructor(length, elasticity, friction, particle, neighbors) {
@@ -203,7 +208,7 @@ class ParticleDragger {
         }
         this.oldPosition = this.particle.position.value;
         this.wasPinned = this.particle.pinned;
-        this.particle.pinned = true;
+        this.particle.pin();
     }
     dragTo(toPosition) {
         this.particle.position.futureValue = this.xy(toPosition);

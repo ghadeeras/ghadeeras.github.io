@@ -16,6 +16,13 @@ export class Timeline {
         return this._future ??= new Promise(callback => this._futureCallback = callback)
     }
 
+    advance() {
+        if (this._mutationRequest !== null) {
+            clearTimeout(this._mutationRequest)
+            this.mutate()
+        }
+    }
+
     scheduleMutation(mutation: (time: number) => void) {
         this._mutations.push(mutation)
         this.requestMutation()
@@ -99,8 +106,9 @@ export class Var<T, S = any, V = any> {
         }
         this._checkTime = now
         for (const variable of this.variables) {
-            if (this._time < variable.time) {
-                return this._time = now
+            const varTime = variable.time
+            if (this._time < varTime) {
+                this._time = varTime
             }
         }
         return this._time
@@ -161,6 +169,19 @@ export class Var<T, S = any, V = any> {
         return this._variables ??= this._variablesExtractor(this.variablesStructure)
     }
 
+    effect(consumer: Var<T> | ((value: T) => void)): () => void {
+        if (consumer instanceof Var) {
+            return () => {
+                if (consumer.time <= this.time) {
+                    consumer.futureValue = this.value
+                }
+            }
+        } else {
+            const loop = this.map(consumer)
+            return () => ignore(loop.value)
+        }
+    }
+
     retain() {
         this.futureValue = this.value
     }
@@ -171,6 +192,10 @@ export class Var<T, S = any, V = any> {
 
     mappedTo<R>(mapper: (value: V, oldValue: R | null) => R): Var<R, S, V> {
         return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, mapper)
+    }
+
+    initially(value: T): Var<T, S, V> {
+        return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, this._derivationFunction, value)
     }
 
 }
@@ -187,3 +212,5 @@ function valuesOf<S extends Record<string, Var<any>>>(variables: S): InferFromVa
     }
     return result as InferFromVars<S>
 }
+
+function ignore<T>(_: T) {}

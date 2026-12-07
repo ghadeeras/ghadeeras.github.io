@@ -14,6 +14,12 @@ export class Timeline {
         this.requestMutation();
         return this._future ?? (this._future = new Promise(callback => this._futureCallback = callback));
     }
+    advance() {
+        if (this._mutationRequest !== null) {
+            clearTimeout(this._mutationRequest);
+            this.mutate();
+        }
+    }
     scheduleMutation(mutation) {
         this._mutations.push(mutation);
         this.requestMutation();
@@ -84,8 +90,9 @@ export class Var {
         }
         this._checkTime = now;
         for (const variable of this.variables) {
-            if (this._time < variable.time) {
-                return this._time = now;
+            const varTime = variable.time;
+            if (this._time < varTime) {
+                this._time = varTime;
             }
         }
         return this._time;
@@ -135,6 +142,19 @@ export class Var {
     get variables() {
         return this._variables ?? (this._variables = this._variablesExtractor(this.variablesStructure));
     }
+    effect(consumer) {
+        if (consumer instanceof Var) {
+            return () => {
+                if (consumer.time <= this.time) {
+                    consumer.futureValue = this.value;
+                }
+            };
+        }
+        else {
+            const loop = this.map(consumer);
+            return () => ignore(loop.value);
+        }
+    }
     retain() {
         this.futureValue = this.value;
     }
@@ -144,6 +164,9 @@ export class Var {
     mappedTo(mapper) {
         return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, mapper);
     }
+    initially(value) {
+        return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, this._derivationFunction, value);
+    }
 }
 function valuesOf(variables) {
     const result = {};
@@ -152,4 +175,5 @@ function valuesOf(variables) {
     }
     return result;
 }
+function ignore(_) { }
 //# sourceMappingURL=time.js.map
