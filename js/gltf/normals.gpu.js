@@ -1,6 +1,7 @@
 import { mat4 } from "aether";
 import * as gpu from "lumen";
 import { gltf, gltf_gpu, Matrix, Pose } from "../djee/index.js";
+import { time } from "../djee/time.js";
 const uniformsStruct = gpu.struct({
     mat: gpu.struct({
         positions: gpu.mat4x4,
@@ -13,9 +14,20 @@ export class NormalsRenderer {
         this.shaderModule = shaderModule;
         this.depthTexture = depthTexture;
         this.renderer = null;
-        this._modelPose = new Pose(new Matrix(mat4.identity()), pose => this.setModelViewMatrix(pose.matrix, this.camera.view));
+        this._modelPose = new Pose(new Matrix(mat4.identity()));
         this._lightPose = new Pose(new Matrix(mat4.identity()));
-        this._camera = gltf.graph.defaultCamera().clone(camera => this.setModelViewMatrix(this.modelPose.matrix, camera.view), camera => this.uniforms.projectionMat = camera.projection.mat4);
+        this._camera = gltf.graph.defaultCamera().clone();
+        this._modelView = time
+            .array([this._camera.pose.matrix, this.modelPose.matrix])
+            .mappedTo(([cameraMat, modelMat]) => {
+            const m = cameraMat.inverse.mul(modelMat);
+            return { positions: m.mat4, normals: m.comatrix.mat4 };
+        });
+        this.effects = [
+            this.modelPose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
+            this.camera.pose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
+            this.camera.lens.projection.effect(() => this.uniforms.projectionMat = this.camera.projection.value.mat4),
+        ];
         this.device = shaderModule.device;
         this.uniformsBuffer = this.device.syncBuffer({
             label: "uniforms",
@@ -45,6 +57,7 @@ export class NormalsRenderer {
         });
         this.fragmentState = this.shaderModule.fragmentState("f_main", ["rgba32float"]);
         this.depthState = this.depthTexture.depthState({ depthCompare: "greater" });
+        this.update();
     }
     get camera() {
         return this._camera;
@@ -55,14 +68,10 @@ export class NormalsRenderer {
     get lightPose() {
         return this._lightPose;
     }
-    setModelViewMatrix(modelMat, view) {
-        const mvMat = mat4.mul(view.mat4, modelMat.mat4);
-        this.uniforms.mat = { normals: mvMat, positions: mvMat };
-    }
     async loadModel(modelUri) {
         const model = await gltf.graph.Model.create(modelUri);
         this.camera.copyFrom(model.scene.cameras[0]);
-        this.modelPose.matrix = new Matrix(mat4.identity());
+        this.modelPose.matrix.futureValue = new Matrix(mat4.identity());
         if (this.renderer !== null) {
             this.renderer.destroy();
             this.renderer = null;
@@ -81,8 +90,7 @@ export class NormalsRenderer {
     }
     resize(width, height) {
         this.depthTexture.size = { width, height };
-        this._camera.raster.size = [width, height];
-        this.setModelViewMatrix(this.modelPose.matrix, this.camera.view);
+        this._camera.raster.futureSize = [width, height];
     }
     render(encoder, attachment) {
         const passDescriptor = {
@@ -95,6 +103,15 @@ export class NormalsRenderer {
                 this.renderer.render(pass);
             }
         });
+    }
+    async update() {
+        while (true) {
+            await time.future;
+            for (const effect of this.effects) {
+                effect();
+            }
+            this.uniformsBuffer.sync();
+        }
     }
 }
 //# sourceMappingURL=normals.gpu.js.map

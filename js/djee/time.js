@@ -1,4 +1,5 @@
-export class Timeline {
+polyfill();
+export class VirtualTime {
     constructor() {
         this._deltaTime = Number.EPSILON;
         this._now = 0;
@@ -11,21 +12,20 @@ export class Timeline {
         return this._now;
     }
     get future() {
-        this.requestMutation();
         return this._future ?? (this._future = new Promise(callback => this._futureCallback = callback));
-    }
-    advance() {
-        if (this._mutationRequest !== null) {
-            clearTimeout(this._mutationRequest);
-            this.mutate();
-        }
     }
     scheduleMutation(mutation) {
         this._mutations.push(mutation);
-        this.requestMutation();
+        this.advance();
     }
-    requestMutation() {
-        this._mutationRequest ?? (this._mutationRequest = setTimeout(() => this.mutate(), 0));
+    advance() {
+        this._mutationRequest ?? (this._mutationRequest = requestIdleCallback(() => this.mutate()));
+    }
+    forceAdvance() {
+        if (this._mutationRequest !== null) {
+            cancelIdleCallback(this._mutationRequest);
+            this.mutate();
+        }
     }
     mutate() {
         const mutations = this._mutations;
@@ -56,35 +56,61 @@ export class Timeline {
         }
     }
     structure(structure) {
-        const vars = typeof structure === "function" ? structure : (() => structure);
-        return new Var(this, v => Object.values(v), valuesOf, vars, s => s);
+        return new Var({
+            varsSupplier: typeof structure === "function" ? structure : (() => structure),
+            varsLister: v => Object.values(v),
+            varsEvaluator: valuesOf,
+            derivation: s => s
+        });
     }
     array(array) {
-        const vars = typeof array === "function" ? array : (() => array);
-        return new Var(this, v => v, v => v.map(c => c.value), vars, a => a);
+        return new Var({
+            varsSupplier: typeof array === "function" ? array : (() => array),
+            varsLister: v => v,
+            varsEvaluator: v => v.map(c => c.value),
+            derivation: a => a
+        });
+    }
+    latest(array) {
+        return new Var({
+            varsSupplier: typeof array === "function" ? array : (() => array),
+            varsLister: v => v,
+            varsEvaluator: v => v.reduce((a, b) => a.time >= b.time ? a : b).value,
+            derivation: a => a
+        });
+    }
+    from(variable) {
+        return new Var({
+            varsSupplier: typeof variable === "function" ? variable : (() => variable),
+            varsLister: v => [v],
+            varsEvaluator: v => v.value,
+            derivation: a => a
+        });
     }
     variable(initialValue) {
-        return new Var(this, () => [], () => null, () => null, (_, value) => value ?? initialValue, initialValue);
+        return new Var({
+            varsSupplier: () => null,
+            varsLister: () => [],
+            varsEvaluator: () => null,
+            derivation: (_, value) => value ?? initialValue
+        }, initialValue);
     }
 }
-export const timeline = new Timeline();
+export const time = new VirtualTime();
 export class Var {
-    constructor(_timeline, _variablesExtractor, _variablesEvaluator, _variablesStructureSupplier, _derivationFunction, _value = null) {
-        this._timeline = _timeline;
-        this._variablesExtractor = _variablesExtractor;
-        this._variablesEvaluator = _variablesEvaluator;
-        this._variablesStructureSupplier = _variablesStructureSupplier;
-        this._derivationFunction = _derivationFunction;
+    constructor(_descriptor, _value = null) {
+        this._descriptor = _descriptor;
         this._value = _value;
-        this._time = this._timeline.now;
-        this._lastTime = this._timeline.now;
-        this._checkTime = this._timeline.now;
+        this._time = time.now;
+        this._lastTime = time.now;
+        this._checkTime = time.now;
         this._futureValue = null;
         this._variablesStructure = null;
         this._variables = null;
+        time.advance();
     }
     get time() {
-        const now = this._timeline.now;
+        const now = time.now;
         if (this._checkTime === now) {
             return this._time;
         }
@@ -100,7 +126,7 @@ export class Var {
     get value() {
         if (this._value === null || this.time > this._lastTime) {
             this._lastTime = this._time;
-            this._value = this._derivationFunction(this._variablesEvaluator(this.variablesStructure), this._value);
+            this._value = this._descriptor.derivation(this._descriptor.varsEvaluator(this.variablesStructure), this._value);
         }
         return this._value;
     }
@@ -109,38 +135,38 @@ export class Var {
     }
     set futureValue(value) {
         this._futureValue = value;
-        this._timeline.scheduleMutation(time => {
+        time.scheduleMutation(time => {
             this._time = this._lastTime = this._checkTime = time;
             this._value = this._futureValue;
         });
     }
     get variablesStructure() {
-        return this._variablesStructure ?? (this._variablesStructure = this._variablesStructureSupplier());
+        return this._variablesStructure ?? (this._variablesStructure = this._descriptor.varsSupplier());
     }
     get futureVariablesStructure() {
         throw new Error("No one knows what the future holds!");
     }
     set futureVariablesStructure(structure) {
-        this._timeline.scheduleMutation(time => {
+        time.scheduleMutation(time => {
             this._time = this._checkTime = time;
             this._variablesStructure = structure;
             this._variables = null;
         });
     }
     get derivationFunction() {
-        return this._derivationFunction;
+        return this._descriptor.derivation;
     }
     get futureDerivationFunction() {
         throw new Error("No one knows what the future holds!");
     }
     set futureDerivationFunction(f) {
-        this._timeline.scheduleMutation(time => {
+        time.scheduleMutation(time => {
             this._time = this._checkTime = time;
-            this._derivationFunction = f;
+            this._descriptor.derivation = f;
         });
     }
     get variables() {
-        return this._variables ?? (this._variables = this._variablesExtractor(this.variablesStructure));
+        return this._variables ?? (this._variables = this._descriptor.varsLister(this.variablesStructure));
     }
     effect(consumer) {
         if (consumer instanceof Var) {
@@ -159,13 +185,21 @@ export class Var {
         this.futureValue = this.value;
     }
     map(mapper) {
-        return new Var(this._timeline, v => [v], v => v.value, () => this, (varValue, oldValue) => mapper(varValue, oldValue));
+        return new Var({
+            varsLister: v => [v],
+            varsEvaluator: v => v.value,
+            varsSupplier: () => this,
+            derivation: (varValue, oldValue) => mapper(varValue, oldValue)
+        });
     }
     mappedTo(mapper) {
-        return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, mapper);
+        return new Var({
+            ...this._descriptor,
+            derivation: mapper
+        });
     }
     initially(value) {
-        return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, this._derivationFunction, value);
+        return new Var(this._descriptor, value);
     }
 }
 function valuesOf(variables) {
@@ -176,4 +210,25 @@ function valuesOf(variables) {
     return result;
 }
 function ignore(_) { }
+/**
+ * In case the User AGent has no implementation whatsoever of WebGPU, some symbols need to be available in the global scope. This function makes sure they are.
+ */
+export function polyfill() {
+    define("requestIdleCallback", (callback, options) => {
+        return setTimeout(callback, options?.timeout);
+    });
+    define("cancelIdleCallback", (handle) => {
+        clearTimeout(handle);
+    });
+}
+function define(variable, value) {
+    if (typeof globalThis[variable] === "undefined") {
+        Object.defineProperty(globalThis, variable, {
+            value,
+            configurable: false,
+            enumerable: false,
+            writable: false,
+        });
+    }
+}
 //# sourceMappingURL=time.js.map

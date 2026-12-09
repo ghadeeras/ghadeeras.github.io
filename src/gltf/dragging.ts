@@ -52,19 +52,19 @@ export class PoseDragging implements InProgressDragging {
         readonly fromPosition: gear.loops.PointerPosition,
         readonly draggingFunction: (toPosition: gear.loops.PointerPosition) => Matrix
     ) {
-        this.originalMatrix = pose.matrix
+        this.originalMatrix = pose.matrix.value
     }
 
     dragTo(position: gear.loops.PointerPosition): void {
-        this.pose.matrix = this.originalMatrix.mul(this.draggingFunction(position))
+        this.pose.matrix.futureValue = this.originalMatrix.mul(this.draggingFunction(position))
     }
 
     commit(): void {
-        this.pose.matrix = this.pose.matrix.orthogonal
+        this.pose.matrix.futureValue = this.pose.matrix.value.orthogonal
     }
 
     abort(): void {
-        this.pose.matrix = this.originalMatrix
+        this.pose.matrix.futureValue = this.originalMatrix
     }
 
 }
@@ -78,7 +78,7 @@ export class ModelRotationDragging extends PoseDragging {
     
     private constructor(readonly modelPose: Pose, readonly camera: Camera, readonly fromPosition: gear.loops.PointerPosition) {
         super(modelPose, camera, fromPosition, toPosition => this.to(toPosition))
-        this.cameraSpaceToModelSpaceMatrix = this.camera.pose.matrix.to(this.modelPose.matrix)
+        this.cameraSpaceToModelSpaceMatrix = this.camera.pose.matrix.value.to(this.modelPose.matrix.value)
         this.cameraSpaceModelDirection = camera.asWorldSpacePosition(modelPose.position).toCameraSpace().position.asDirection().normalized
         this.normalizedSpaceFocalLength = camera.cameraSpacePosition(0, 0, -camera.lens.focalLength).toNormalizedSpace().position.z
         this.modelSpaceFromDirection = this.direction(...fromPosition)
@@ -174,17 +174,17 @@ export class ZoomDragging implements InProgressDragging {
     dragTo(position: gear.loops.PointerPosition): void {
         const newFocalLength = this.zoomer.originalCamera.lens.focalLength * (2 ** (this.power * (this.fromPosition[1] - position[1])))
         const { pose, projection } = this.zoomer.to(newFocalLength)
-        this.camera.pose.matrix = this.zoomer.originalCamera.pose.matrix.mul(pose)
-        this.camera.projection = this.zoomer.originalCamera.projection.mul(projection)
+        this.camera.pose.matrix.futureValue = this.zoomer.originalCamera.pose.matrix.value.mul(pose)
+        this.camera.projection.futureValue = this.zoomer.originalCamera.projection.value.mul(projection)
     }
 
     commit(): void {
-        this.camera.pose.matrix = this.camera.pose.matrix.orthogonal
+        this.camera.pose.matrix.futureValue = this.camera.pose.matrix.value.orthogonal
     }
 
     abort(): void {
-        this.camera.pose.matrix = this.zoomer.originalCamera.pose.matrix
-        this.camera.projection = this.zoomer.originalCamera.projection
+        this.camera.pose.matrix.futureValue = this.zoomer.originalCamera.pose.matrix.value
+        this.camera.projection.futureValue = this.zoomer.originalCamera.projection.value
     }
 
 }

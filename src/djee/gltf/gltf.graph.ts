@@ -112,11 +112,11 @@ export class Node extends IdentifiableObject {
     constructor(node: gltf.Node, i: number, meshes: Mesh[], cameras: Camera[], nodes: utils.Supplier<Node>[]) {
         super(`node#${i}`)
         this.pose = new Pose(gltf.matrixOf(node))
-        this.isIdentityMatrix = isIdentity(this.pose.matrix.mat4)
+        this.isIdentityMatrix = isIdentity(this.pose.matrix.value.mat4)
         this.cameras = node.camera !== undefined ? [cameras[node.camera]] : []
         this.meshes = node.mesh !== undefined ? [meshes[node.mesh]] : []
         this.children = node.children !== undefined ? node.children.map(child => nodes[child]()) : []
-        this.range = aetherX.applyMatrixToRange(this.pose.matrix.mat4, aetherX.union([
+        this.range = aetherX.applyMatrixToRange(this.pose.matrix.value.mat4, aetherX.union([
             aetherX.union(this.meshes.map(mesh => mesh.range)), 
             aetherX.union(this.children.map(child => child.range))
         ]))
@@ -310,18 +310,19 @@ function newCamera(
     pose: PoseDescriptor | Matrix = {
         position: Position.of(2, 2, 2),
         target: Position.of(0, 0, 0),
-        upDirection: Direction.of(0, 1, 0)
+        upDirection: Direction.of(0, 1, 0),
+        scaling: 1,
     }
 ): Camera {
     return new Camera(
         pose,
         camera.type === "perspective" ? {
             focalLength: 1.0 / Math.tan(0.5 * camera.perspective.yfov),
-            aspectRatio: camera.perspective.aspectRatio,
+            // aspectRatio: camera.perspective.aspectRatio,
             depthRange: [camera.perspective.zfar ?? Number.POSITIVE_INFINITY, camera.perspective.znear]
         } : {
             focalLength: Math.min(camera.orthographic.xmag, camera.orthographic.ymag),
-            aspectRatio: camera.orthographic.xmag / camera.orthographic.ymag,
+            // aspectRatio: camera.orthographic.xmag / camera.orthographic.ymag,
             depthRange: [camera.orthographic.zfar, camera.orthographic.znear]
         },
         [1024, 1024]
@@ -341,7 +342,8 @@ export function defaultCamera(range: aetherX.Range3D = [[-1, -1, -1], [1, 1, 1]]
     }, {
         target,
         position: target.plus(Direction.of(max, max, max)),
-        upDirection: Direction.of(0, 1, 0)
+        upDirection: Direction.of(0, 1, 0),
+        scaling: 1,
     })
 }
 
@@ -384,7 +386,7 @@ function collectSceneCameras(scene: Scene): Camera[] {
 }
 
 function collectNodeCameras(node: Node, parentMatrix: Matrix, cameras: Camera[]) {
-    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix)
+    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix.value)
     for (const camera of node.cameras) {
         cameras.push(new Camera(matrix.orthogonal, camera.lens.descriptor, camera.raster.size))
     }

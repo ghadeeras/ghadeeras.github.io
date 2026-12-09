@@ -209,7 +209,7 @@ class GLTFToy {
                 ? matrices[0].mul(Matrix.scaling(0.125)).mul(this._modelCenteringMatrix)
                 : Matrix.translation(0, 0, -2);
             const lightMat = matrices[1] !== undefined
-                ? camera.view.mul(matrices[1])
+                ? camera.view.value.mul(matrices[1])
                 : Matrix.translation(0, 0, 100);
             return {
                 target: this.xrTarget,
@@ -222,15 +222,15 @@ class GLTFToy {
     snapshot(controller) {
         return {
             cameraIndex: this.cameraIndex,
-            modelMat: this.view.modelPose.matrix,
-            lightMat: this.view.lightPose.matrix,
+            modelMat: this.view.modelPose.matrix.value,
+            lightMat: this.view.lightPose.matrix.value,
             animationPaused: controller.animationPaused
         };
     }
     restore(snapshot, controller) {
         this.cameraIndex = snapshot.cameraIndex;
-        this.view.modelPose.matrix = snapshot.modelMat;
-        this.view.lightPose.matrix = snapshot.lightMat;
+        this.view.modelPose.matrix.futureValue = snapshot.modelMat;
+        this.view.lightPose.matrix.futureValue = snapshot.lightMat;
         controller.animationPaused = snapshot.animationPaused;
         this.view.resize();
         if (this.xrTarget !== undefined) {

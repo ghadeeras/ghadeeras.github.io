@@ -1,6 +1,6 @@
 import { vec2 } from "aether";
 import * as gear from "gear";
-import { timeline } from "../djee/time.js";
+import { time } from "../djee/time.js";
 import { failure } from "../djee/utils.js";
 import { Dragger } from "../gltf/dragging.js";
 export const gitHubRepo = "ghadeeras.github.io/tree/master/src/springs";
@@ -17,7 +17,7 @@ class SpringsToy {
         this.columns = columns;
         this.particles = [];
         this.springs = [];
-        this.deltaTime = timeline.variable(0.01);
+        this.deltaTime = time.variable(0.01);
         const spacing = 2 / (Math.max(this.rows, this.columns) + 1);
         const mid = vec2.of((this.columns - 1) / 2, (this.rows - 1) / 2);
         for (let i = 0; i < this.columns; i++) {
@@ -52,7 +52,7 @@ class SpringsToy {
         return gear.loops.newLoop(new SpringsToy(48), SpringsToy.descriptor);
     }
     async simulate() {
-        await timeline.future;
+        await time.future;
         for (let i = 0; i < this.columns; i++) {
             for (let j = 0; j < this.rows; j++) {
                 const p = this.particles[i][j];
@@ -151,11 +151,11 @@ class Particle {
         this.deltaTime = deltaTime;
         this.mass = mass;
         this.pinned = false;
-        this.acceleration = timeline.variable(acceleration);
-        this.velocity = timeline
+        this.acceleration = time.variable(acceleration);
+        this.velocity = time
             .structure(() => ({ a: this.acceleration, dt: this.deltaTime }))
             .mappedTo(({ a, dt }, v) => vec2.add(vec2.scale(a, dt), v ?? velocity));
-        this.position = timeline
+        this.position = time
             .structure(() => ({ a: this.acceleration, v: this.velocity, dt: this.deltaTime }))
             .mappedTo(({ a, v, dt }, p) => vec2.add(vec2.scale(vec2.add(vec2.scale(a, 0.5 * dt), v), dt), p ?? position));
     }
@@ -173,7 +173,7 @@ class Spring {
         this.friction = friction;
         this.particle = particle;
         this.neighbors = neighbors;
-        const tensions = this.neighbors.map(neighbor => timeline
+        const tensions = this.neighbors.map(neighbor => time
             .structure(() => ({ p: this.particle.position, n: neighbor.position }))
             .mappedTo(({ p, n }) => {
             const delta = vec2.sub(n, p);
@@ -183,7 +183,7 @@ class Spring {
             return vec2.scale(delta, force / (distance + 0.0001));
         }));
         const frictionForce = particle.velocity.map(v => vec2.scale(v, -this.friction));
-        const force = timeline
+        const force = time
             .array(() => [frictionForce, ...tensions])
             .mappedTo(forces => forces.reduce((f1, f2) => vec2.add(f1, f2), [0, 0]));
         this.acceleration = force.map(f => vec2.scale(f, 1 / this.particle.mass));

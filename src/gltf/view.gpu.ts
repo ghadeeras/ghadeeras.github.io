@@ -5,6 +5,7 @@ import { glWebGPU } from "webgxx";
 import { gltfMaterialsStruct } from "../djee/gltf.gpu.js";
 import { GLTFRenderer } from "../djee/gltf/gltf.renderer.js";
 import { Camera, gltf, gltf_gpu, Matrix, Pose } from "../djee/index.js";
+import { time } from "../djee/time.js";
 import { Scene, View, ViewFactory } from "./view.js";
 
 export type ModelIndexEntry = {
@@ -18,6 +19,7 @@ export type ModelIndexEntry = {
     }
 }
 
+type UniformsStruct =  gpu.DataTypeOf<typeof uniformsStruct>
 const uniformsStruct = gpu.struct({
     mat: gpu.struct({
         positions: gpu.mat4x4,
@@ -48,7 +50,7 @@ export class GPUView implements View {
     private gpuCanvas: gpu.Canvas
     private depthTexture: gpu.Texture
 
-    private uniforms: gpu.DataTypeOf<typeof uniformsStruct>
+    private uniforms: UniformsStruct
 
     private uniformsBuffer: gpu.SyncBuffer
     private clock: gpu.DataBuffer
@@ -64,16 +66,25 @@ export class GPUView implements View {
     private rendererFactory: gltf_gpu.GPURendererFactory
     private renderer: GLTFRenderer<any, any, any, any, any, any, any> | null = null
 
-    private _modelPose = new Pose(new Matrix(mat4.identity()), 
-        pose => this.setModelViewMatrix(pose.matrix, this.camera.view)
-    )
-    private _lightPose = new Pose(new Matrix(mat4.scaling(1, -1, -1)), 
-        pose => this.uniforms.lightPos = pose.position.asDirection().length !== 0 ? pose.matrix.mat4[3] : vec4.scale(pose.matrix.mat4[2], -1)
-    )
-    private _camera: Camera = gltf.graph.defaultCamera().clone(
-        camera => this.setModelViewMatrix(this.modelPose.matrix, camera.view),
-        camera => this.uniforms.projectionMat = camera.projection.mat4
-    )  
+    private _modelPose = new Pose(new Matrix(mat4.identity()))
+    private _lightPose = new Pose(new Matrix(mat4.scaling(1, -1, -1)))
+    private _camera: Camera = gltf.graph.defaultCamera().clone()
+    private _modelView = time
+        .array([this._camera.pose.matrix, this.modelPose.matrix])
+        .mappedTo<UniformsStruct["mat"]>(([cameraMat, modelMat]) => {
+            const m = cameraMat.inverse.mul(modelMat)
+            return { positions: m.mat4, normals: m.comatrix.mat4 }
+        })
+    
+    private effects: (() => void)[] = [
+        this.modelPose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
+        this.camera.pose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
+        this.camera.lens.projection.effect(() => this.uniforms.projectionMat = this.camera.projection.value.mat4),
+        this.lightPose.matrix.effect(() => this.uniforms.lightPos = this.lightPose.position.asDirection().length !== 0 
+            ? this.lightPose.matrix.value.mat4[3] 
+            : vec4.scale(this.lightPose.matrix.value.mat4[2], -1)
+        ),
+    ]
 
     constructor(
         readonly device: gpu.Device,
@@ -146,6 +157,8 @@ export class GPUView implements View {
         })
 
         this.depthState = this.depthTexture.depthState({ depthCompare: "greater" })
+
+        this.update()
     }
 
     get canvas(): HTMLCanvasElement {
@@ -176,15 +189,10 @@ export class GPUView implements View {
         return this._lightPose
     }
 
-    private setModelViewMatrix(modelMat: Matrix, view: Matrix) {
-        const mvMat = mat4.mul(view.mat4, modelMat.mat4);
-        this.uniforms.mat = { normals: mvMat, positions: mvMat };
-    }
-
     async loadModel(modelUri: string): Promise<gltf.graph.Model> {
         const model = await gltf.graph.Model.create(modelUri);
         this.camera.copyFrom(model.scene.cameras[0])
-        this.modelPose.matrix = new Matrix(mat4.identity())
+        this.modelPose.matrix.futureValue = new Matrix(mat4.identity())
         if (this.renderer !== null) {
             this.renderer.destroy();
             this.renderer = null;
@@ -213,7 +221,7 @@ export class GPUView implements View {
     resize() {
         this.gpuCanvas.resize();
         this.depthTexture.size = this.gpuCanvas.size;
-        this.camera.raster.size = [this.gpuCanvas.element.width, this.gpuCanvas.element.height]
+        this.camera.raster.futureSize = [this.gpuCanvas.element.width, this.gpuCanvas.element.height]
     }
 
     draw(scenes: Scene[] = [{}]) {
@@ -222,9 +230,9 @@ export class GPUView implements View {
             const viewport = scene.viewport ?? [0, 0, this.canvas.width, this.canvas.height]
             if (scene.state !== undefined) {
                 this.camera.copyFrom(scene.state.camera, false)
-                this.modelPose.matrix = scene.state.modelMat
-                this.lightPose.matrix = scene.state.lightMat
-                this.uniformsBuffer.sync()
+                this.modelPose.matrix.futureValue = scene.state.modelMat
+                this.lightPose.matrix.futureValue = scene.state.lightMat
+                time.forceAdvance()
             }
             this.clock.setData(gpu.u32.view([Math.round(Math.random() * 0xFFFFFFFF) | 1]))
             this.device.enqueueCommands("render", encoder => {
@@ -248,6 +256,16 @@ export class GPUView implements View {
                     }
                 })
             })
+        }
+    }
+
+    private async update() {
+        while (true) {
+            await time.future
+            for (const effect of this.effects) {
+                effect()
+            }
+            this.uniformsBuffer.sync()
         }
     }
 

@@ -361,7 +361,7 @@ function collectNodeLevelData(scene: graph.Scene): NodeLevelResources {
 }
 
 function doCollectNodeLevelData(node: graph.Node, parentMatrix: Matrix, parentIndex: number | null, resources: NodeLevelResources): number | null {
-    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix)
+    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix.value)
     let index = node.isIdentityMatrix ? parentIndex : null
     if (index === null && node.meshes.length > 0) {
         index = resources.matrices.length

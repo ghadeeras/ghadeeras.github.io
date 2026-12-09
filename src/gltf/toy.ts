@@ -341,7 +341,7 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
                 ? matrices[0].mul(Matrix.scaling(0.125)).mul(this._modelCenteringMatrix) 
                 : Matrix.translation(0, 0, -2)
             const lightMat = matrices[1] !== undefined 
-                ? camera.view.mul(matrices[1]) 
+                ? camera.view.value.mul(matrices[1]) 
                 : Matrix.translation(0, 0, 100)
 
             return {
@@ -356,16 +356,16 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
     private snapshot(controller: gear.loops.LoopController): Snapshot {
         return {
             cameraIndex: this.cameraIndex,
-            modelMat: this.view.modelPose.matrix,
-            lightMat: this.view.lightPose.matrix,
+            modelMat: this.view.modelPose.matrix.value,
+            lightMat: this.view.lightPose.matrix.value,
             animationPaused: controller.animationPaused
         };
     }
 
     private restore(snapshot: Snapshot, controller: gear.loops.LoopController) {
         this.cameraIndex = snapshot.cameraIndex;
-        this.view.modelPose.matrix = snapshot.modelMat;
-        this.view.lightPose.matrix = snapshot.lightMat;
+        this.view.modelPose.matrix.futureValue = snapshot.modelMat;
+        this.view.lightPose.matrix.futureValue = snapshot.lightMat;
         controller.animationPaused = snapshot.animationPaused;
         this.view.resize()
         if (this.xrTarget !== undefined) {

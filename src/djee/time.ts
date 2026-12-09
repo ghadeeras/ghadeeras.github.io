@@ -1,4 +1,6 @@
-export class Timeline {
+polyfill()
+
+export class VirtualTime {
 
     private _deltaTime = Number.EPSILON
     private _now = 0
@@ -12,24 +14,23 @@ export class Timeline {
     }
 
     get future(): Promise<number> {
-        this.requestMutation()
         return this._future ??= new Promise(callback => this._futureCallback = callback)
-    }
-
-    advance() {
-        if (this._mutationRequest !== null) {
-            clearTimeout(this._mutationRequest)
-            this.mutate()
-        }
     }
 
     scheduleMutation(mutation: (time: number) => void) {
         this._mutations.push(mutation)
-        this.requestMutation()
+        this.advance()
     }
 
-    private requestMutation() {
-        this._mutationRequest ??= setTimeout(() => this.mutate(), 0)
+    advance() {
+        this._mutationRequest ??= requestIdleCallback(() => this.mutate())
+    }
+
+    forceAdvance() {
+        if (this._mutationRequest !== null) {
+            cancelIdleCallback(this._mutationRequest)
+            this.mutate()
+        }
     }
 
     private mutate() {
@@ -63,44 +64,80 @@ export class Timeline {
     }
 
     structure<C extends Record<string, Var<any>>>(structure: C | (() => C)): Var<InferFromVars<C>, C, InferFromVars<C>> {
-        const vars = typeof structure === "function" ? structure : (() => structure)
-        return new Var(this, v => Object.values(v), valuesOf, vars, s => s)
+        return new Var({
+            varsSupplier: typeof structure === "function" ? structure : (() => structure), 
+            varsLister: v => Object.values(v), 
+            varsEvaluator: valuesOf, 
+            derivation: s => s
+        })
     }
 
     array<C>(array: Var<C>[] | (() => Var<C>[])): Var<C[], Var<C>[], C[]> {
-        const vars = typeof array === "function" ? array : (() => array)
-        return new Var(this, v => v, v => v.map(c => c.value), vars, a => a)
+        return new Var({
+            varsSupplier: typeof array === "function" ? array : (() => array), 
+            varsLister: v => v, 
+            varsEvaluator: v => v.map(c => c.value), 
+            derivation: a => a
+        })
+    }
+
+    latest<C>(array: Var<C>[] | (() => Var<C>[])): Var<C, Var<C>[], C> {
+        return new Var({
+            varsSupplier: typeof array === "function" ? array : (() => array), 
+            varsLister: v => v, 
+            varsEvaluator: v => v.reduce((a, b) => a.time >= b.time ? a : b).value, 
+            derivation: a => a
+        })
+    }
+
+    from<C>(variable: Var<C> | (() => Var<C>)): Var<C, Var<C>, C> {
+        return new Var({
+            varsSupplier: typeof variable === "function" ? variable : (() => variable), 
+            varsLister: v => [v], 
+            varsEvaluator: v => v.value, 
+            derivation: a => a
+        })
     }
 
     variable<T>(initialValue: T): Var<T, null, null> {
-        return new Var(this, () => [], () => null, () => null, (_, value) => value ?? initialValue, initialValue)
+        return new Var({
+            varsSupplier: () => null, 
+            varsLister: () => [], 
+            varsEvaluator: () => null, 
+            derivation: (_, value) => value ?? initialValue
+        }, initialValue)
     }
 
 }
 
-export const timeline = new Timeline()
+export const time = new VirtualTime()
+
+export type VarDescriptor<T, S, V> = {
+    varsSupplier: () => S, 
+    varsLister: (structure: S) => Var<any>[], 
+    varsEvaluator: (structure: S) => V, 
+    derivation: (variables: V, oldValue: T | null) => T, 
+}
 
 export class Var<T, S = any, V = any> {
 
-    private _time: number = this._timeline.now
-    private _lastTime: number = this._timeline.now
-    private _checkTime: number = this._timeline.now
+    private _time: number = time.now
+    private _lastTime: number = time.now
+    private _checkTime: number = time.now
     private _futureValue: T | null = null
 
     private _variablesStructure: S | null = null
     private _variables: Var<any>[] | null = null
     
     constructor(
-        private readonly _timeline: Timeline, 
-        private readonly _variablesExtractor: (structure: S) => Var<any>[], 
-        private readonly _variablesEvaluator: (structure: S) => V, 
-        private readonly _variablesStructureSupplier: () => S, 
-        private _derivationFunction: (variables: V, oldValue: T | null) => T, 
+        private _descriptor: VarDescriptor<T, S, V>, 
         private _value: T | null = null
-    ) {}
+    ) {
+        time.advance()
+    }
 
     get time(): number {
-        const now = this._timeline.now
+        const now = time.now
         if (this._checkTime === now) {
             return this._time
         }
@@ -117,7 +154,7 @@ export class Var<T, S = any, V = any> {
     get value(): T {
         if (this._value === null || this.time > this._lastTime) {
             this._lastTime = this._time
-            this._value = this._derivationFunction(this._variablesEvaluator(this.variablesStructure), this._value)
+            this._value = this._descriptor.derivation(this._descriptor.varsEvaluator(this.variablesStructure), this._value)
         }
         return this._value
     }
@@ -128,14 +165,14 @@ export class Var<T, S = any, V = any> {
 
     set futureValue(value: T) {
         this._futureValue = value
-        this._timeline.scheduleMutation(time => {
+        time.scheduleMutation(time => {
             this._time = this._lastTime = this._checkTime = time
             this._value = this._futureValue
         })
     }
 
     get variablesStructure(): S {
-        return this._variablesStructure ??= this._variablesStructureSupplier()
+        return this._variablesStructure ??= this._descriptor.varsSupplier()
     }
 
     get futureVariablesStructure(): unknown {
@@ -143,7 +180,7 @@ export class Var<T, S = any, V = any> {
     }
 
     set futureVariablesStructure(structure: S) {
-        this._timeline.scheduleMutation(time => {
+        time.scheduleMutation(time => {
             this._time = this._checkTime = time
             this._variablesStructure = structure
             this._variables = null
@@ -151,7 +188,7 @@ export class Var<T, S = any, V = any> {
     }
 
     get derivationFunction(): (variables: V, oldValue: T | null) => T {
-        return this._derivationFunction
+        return this._descriptor.derivation
     }
 
     get futureDerivationFunction(): unknown {
@@ -159,14 +196,14 @@ export class Var<T, S = any, V = any> {
     }
 
     set futureDerivationFunction(f: (variables: V, oldValue: T | null) => T) {
-        this._timeline.scheduleMutation(time => {
+        time.scheduleMutation(time => {
             this._time = this._checkTime = time
-            this._derivationFunction = f
+            this._descriptor.derivation = f
         })
     }
 
     private get variables(): Var<any>[] {
-        return this._variables ??= this._variablesExtractor(this.variablesStructure)
+        return this._variables ??= this._descriptor.varsLister(this.variablesStructure)
     }
 
     effect(consumer: Var<T> | ((value: T) => void)): () => void {
@@ -187,15 +224,23 @@ export class Var<T, S = any, V = any> {
     }
 
     map<R>(mapper: (value: T, oldValue: R | null) => R): Var<R, this, T> {
-        return new Var(this._timeline, v => [v], v => v.value, () => this, (varValue, oldValue) => mapper(varValue, oldValue))
+        return new Var({
+            varsLister: v => [v], 
+            varsEvaluator: v => v.value, 
+            varsSupplier: () => this, 
+            derivation: (varValue, oldValue) => mapper(varValue, oldValue)
+        })
     }
 
     mappedTo<R>(mapper: (value: V, oldValue: R | null) => R): Var<R, S, V> {
-        return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, mapper)
+        return new Var({
+            ...this._descriptor,
+            derivation: mapper
+        })
     }
 
     initially(value: T): Var<T, S, V> {
-        return new Var(this._timeline, this._variablesExtractor, this._variablesEvaluator, this._variablesStructureSupplier, this._derivationFunction, value)
+        return new Var(this._descriptor, value)
     }
 
 }
@@ -214,3 +259,32 @@ function valuesOf<S extends Record<string, Var<any>>>(variables: S): InferFromVa
 }
 
 function ignore<T>(_: T) {}
+
+/**
+ * In case the User AGent has no implementation whatsoever of WebGPU, some symbols need to be available in the global scope. This function makes sure they are.
+ */
+export function polyfill() {
+    
+    define("requestIdleCallback", (callback: IdleRequestCallback, options?: IdleRequestOptions) => {
+        return setTimeout(callback, options?.timeout)
+    })
+
+    define("cancelIdleCallback", (handle: number) => {
+        clearTimeout(handle)
+    })
+
+}
+
+type GlobalThis = typeof globalThis
+type GlobalVariable = keyof GlobalThis
+
+function define<V extends GlobalVariable>(variable: V, value: GlobalThis[V]) {
+    if (typeof globalThis[variable] === "undefined") {
+        Object.defineProperty(globalThis, variable, {
+            value,
+            configurable: false,
+            enumerable: false,
+            writable: false,
+        })
+    }
+}

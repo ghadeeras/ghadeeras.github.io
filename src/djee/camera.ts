@@ -1,6 +1,7 @@
 import { mat4, type Mat4 } from "aether"
 import { Pose, type PoseDescriptor } from "./pose.js"
 import * as spc from "./space.js"
+import { time, Var } from "./time.js"
 
 export class Camera  {
 
@@ -8,37 +9,36 @@ export class Camera  {
     readonly lens: Lens
     readonly raster: Raster
 
-    private _projectionView: spc.Matrix | null = null
+    private _projectionView: Var<spc.Matrix>
 
     constructor(
         poseDescriptorOrMatrix: PoseDescriptor | spc.Matrix,
         lensDescriptorOrMatrix: LensDescriptor | spc.Matrix,
         rasterSize: RasterSize,
-        private onPoseChange: (camera: Camera) => void = () => {},
-        private onLensChange: (camera: Camera) => void = () => {},
     ) {
-        this.pose = new Pose(poseDescriptorOrMatrix, _ => this.reset(this.onPoseChange))
-        this.lens = new Lens(lensDescriptorOrMatrix, _ => this.reset(this.onLensChange))
-        this.raster = new Raster(...rasterSize, () => this.resetAspectRatio())
+        this.pose = new Pose(poseDescriptorOrMatrix)
+        this.raster = new Raster(...rasterSize)
+        this.lens = new Lens(lensDescriptorOrMatrix, this.raster.aspectRatioAsVar)
+        this._projectionView = time
+            .structure(() => ({ projection: this.lens.projection, matrix: this.pose.matrix }))
+            .mappedTo(({projection, matrix}) => projection.mul(matrix.inverse))
     }
 
-    resetAspectRatio(): void {
-        this.lens.aspectRatio = this.raster.aspectRatio
+    resetAspectRatio() {
+        time.forceAdvance()
+        this.raster.sizeAsVar.retain()
     }
 
-    clone(
-        onPoseChange: (camera: Camera) => void = () => {},
-        onLensChange: (camera: Camera) => void = () => {},
-    ): Camera {
-        return new Camera(this.pose.descriptor, this.lens.descriptor, this.raster.size, onPoseChange, onLensChange)
+    clone(): Camera {
+        return new Camera(this.pose.descriptor, this.lens.descriptor, this.raster.size)
     }
 
     copyFrom(camera: Camera, preserveRaster: boolean = true) {
         if (!preserveRaster) {
-            this.raster.size = camera.raster.size
+            this.raster.futureSize = camera.raster.size
         }
-        this.view = camera.view
-        this.projection = camera.projection
+        this.view.futureValue = camera.view.value
+        this.projection.futureValue = camera.projection.value
         if (preserveRaster) {
             this.resetAspectRatio()
         }
@@ -81,28 +81,15 @@ export class Camera  {
     }
 
     get view() {
-        return this.pose.matrix.inverse
-    }
-
-    set view(m: spc.Matrix) {
-        this.pose.matrix = m.inverse
+        return this.pose.inverseMatrix
     }
 
     get projection() {
         return this.lens.projection
     }
 
-    set projection(p: spc.Matrix) {
-        this.lens.projection = p
-    }
-
-    get viewProjection() {
-        return this._projectionView ??= this.lens.projection.mul(this.view)
-    }
-
-    private reset(onChange: (camera: Camera) => void) {
-        this._projectionView = null
-        onChange(this)
+    get projectionView() {
+        return this._projectionView.value
     }
 
 }
@@ -110,83 +97,86 @@ export class Camera  {
 export type LensDescriptor = {
     focalLength: number
     depthRange?: [number, number]
-    aspectRatio?: number
 }
 
 export class Lens {
 
-    private _descriptor: Required<LensDescriptor>
-    private _projection: spc.Matrix | null
+    private _descriptor: Var<Required<LensDescriptor>>
+    private _projection: Var<spc.Matrix>
 
-    constructor(descriptorOrMatrix: LensDescriptor | spc.Matrix, private onChange: (lens: Lens) => void = () => {}) {
+    constructor(descriptorOrMatrix: LensDescriptor | spc.Matrix, private _aspectRatio: Var<number>) {
+        const descriptor = time
+            .from(() => this._projection)
+            .mappedTo(lensDescriptor)
+        const projection = time
+            .structure(() => ({ descriptor: this._descriptor, aspectRatio: this._aspectRatio}))
+            .mappedTo(({ descriptor, aspectRatio }) => new spc.Matrix(...this.newMatrices(descriptor, aspectRatio)))
         if (descriptorOrMatrix instanceof spc.Matrix) {
-            this._descriptor = lensDescriptor(descriptorOrMatrix)
-            this._projection = descriptorOrMatrix
+            this._descriptor = descriptor
+            this._projection = projection.initially(descriptorOrMatrix)
         } else {
-            this._descriptor = defaultedLensDescriptor(descriptorOrMatrix)
-            this._projection = null
+            this._descriptor = descriptor.initially(defaultedLensDescriptor(descriptorOrMatrix))
+            this._projection = projection
         }
-        setTimeout(() => onChange(this))
     }
 
     get descriptor(): Required<LensDescriptor> {
-        return { ...this._descriptor }
+        return this._descriptor.value
     }
 
-    get projection(): spc.Matrix {
-        return this._projection ??= new spc.Matrix(...this.newMatrices())
-    }
-
-    set projection(m: spc.Matrix) {
-        this.reset(lensDescriptor(m), m)
+    get projection(): Var<spc.Matrix> {
+        return this._projection
     }
 
     get hasReversedDepthRange() {
-        return this._descriptor.depthRange[0] > this._descriptor.depthRange[1]
+        return this.descriptor.depthRange[0] > this.descriptor.depthRange[1]
     }
 
-    set hasReversedDepthRange(b: boolean) {
+    get futureHasReversedDepthRange(): unknown {
+        return this._descriptor.futureValue
+    }
+
+    set futureHasReversedDepthRange(b: boolean) {
         if (this.hasReversedDepthRange !== b) {
-            this.depthRange = [this.depthRange[1], this.depthRange[0]]
+            this.futureDepthRange = [this.depthRange[1], this.depthRange[0]]
         }
     }
 
     get focalLength() {
-        return this._descriptor.focalLength
+        return this.descriptor.focalLength
     }
 
-    set focalLength(l) {
-        this._descriptor.focalLength = l;
-        this.reset()
+    get futureFocalLength(): unknown {
+        return this._descriptor.futureValue
+    }
+
+    set futureFocalLength(l: number) {
+        this._descriptor.futureValue = { ...this.descriptor, focalLength: l };
     }
 
     get depthRange() {
-        return this._descriptor.depthRange
+        return this.descriptor.depthRange
     }
 
-    set depthRange(r) {
-        this._descriptor.depthRange = r;
-        this.reset()
+    get futureDepthRange(): unknown {
+        return this._descriptor.futureValue
+    }
+
+    set futureDepthRange(r: [number, number]) {
+        this._descriptor.futureValue = { ...this.descriptor, depthRange: r };
     }
 
     get aspectRatio() {
-        return this._descriptor.aspectRatio
+        return this._aspectRatio.value
     }
 
-    set aspectRatio(r) {
-        this._descriptor.aspectRatio = r;
-        this.reset()
+    get futureAspectRatio(): unknown {
+        return this._aspectRatio.futureValue
     }
 
-    private reset(descriptor: Required<LensDescriptor> = this._descriptor, projection: spc.Matrix | null = null) {
-        this._descriptor = descriptor
-        this._projection = projection
-        this.onChange(this)
-    }
-
-    private newMatrices(): [Mat4, Mat4] {
-        const d0 = this._descriptor.depthRange[0]
-        const d1 = this._descriptor.depthRange[1]
+    private newMatrices(descriptor: Required<LensDescriptor>, aspectRatio: number): [Mat4, Mat4] {
+        const d0 = descriptor.depthRange[0]
+        const d1 = descriptor.depthRange[1]
 
         const EPSILON = 2.0 ** -20
         const a = 
@@ -197,9 +187,9 @@ export class Lens {
         const rb = 1 / b
         const arb = a * rb
 
-        const [sx, sy] = this._descriptor.aspectRatio > 1 
-            ? [this._descriptor.focalLength / this._descriptor.aspectRatio, this._descriptor.focalLength                               ] 
-            : [this._descriptor.focalLength                               , this._descriptor.focalLength * this._descriptor.aspectRatio]
+        const [sx, sy] = aspectRatio > 1 
+            ? [descriptor.focalLength / aspectRatio, descriptor.focalLength              ] 
+            : [descriptor.focalLength              , descriptor.focalLength * aspectRatio]
         return [
             [
                 [   sx,    0,    0,    0],
@@ -220,33 +210,44 @@ export class Lens {
 export type RasterSize = [number, number]
 export class Raster {
 
-    constructor(
-        private _width: number,
-        private _height: number,
-        private onChange: (raster: Raster) => void,
-    ) {
-        setTimeout(() => onChange(this))
+    private _size: Var<RasterSize>
+    private _aspectRatio: Var<number>
+
+    constructor(_width: number, _height: number) {
+        this._size = time.variable([_width, _height])
+        this._aspectRatio = this._size.map(([w, h]) => w / h)
+    }
+
+    get aspectRatioAsVar() {
+        return this._aspectRatio
     }
 
     get aspectRatio() {
-        return this._width / this._height
+        return this._aspectRatio.value
     }
 
     get width() {
-        return this._width
+        return this._size.value[0]
     }
 
     get height() {
-        return this._height
+        return this._size.value[1]
+    }
+
+    get sizeAsVar() {
+        return this._size
     }
 
     get size(): RasterSize {
-        return [this._width, this._height]
+        return this._size.value
     }
 
-    set size(s: RasterSize) {
-        [this._width, this._height] = s
-        this.onChange(this)
+    get futureSize(): unknown {
+        return this._size.futureValue
+    }
+
+    set futureSize(s: RasterSize) {
+        this._size.futureValue = s
     }
 
     screenSpacePosition(normalizedPosition: spc.Position): spc.Position {
@@ -272,11 +273,11 @@ export class WorldSpacePosition {
     constructor(readonly camera: Camera, readonly position: spc.Position) {}
 
     toCameraSpace(): CameraSpacePosition {
-        return new CameraSpacePosition(this.camera, this.position.apply(this.camera.view))
+        return new CameraSpacePosition(this.camera, this.position.apply(this.camera.view.value))
     }
 
     toClipSpace(): ClipSpacePosition {
-        return new ClipSpacePosition(this.camera, this.position.apply(this.camera.viewProjection))
+        return new ClipSpacePosition(this.camera, this.position.apply(this.camera.projectionView))
     }
 
     toNormalizedSpace(): NormalizedSpacePosition {
@@ -294,11 +295,11 @@ export class CameraSpacePosition {
     constructor(readonly camera: Camera, readonly position: spc.Position) {}
 
     toWorldSpace(): WorldSpacePosition {
-        return new WorldSpacePosition(this.camera, this.position.apply(this.camera.view.inverse))
+        return new WorldSpacePosition(this.camera, this.position.apply(this.camera.pose.matrix.value))
     }
 
     toClipSpace(): ClipSpacePosition {
-        return new ClipSpacePosition(this.camera, this.position.apply(this.camera.projection))
+        return new ClipSpacePosition(this.camera, this.position.apply(this.camera.projection.value))
     }
 
     toNormalizedSpace(): NormalizedSpacePosition {
@@ -320,7 +321,7 @@ export class ClipSpacePosition {
     }
 
     toCameraSpace(): CameraSpacePosition {
-        return new CameraSpacePosition(this.camera, this.position.apply(this.camera.projection.inverse).normalized)
+        return new CameraSpacePosition(this.camera, this.position.apply(this.camera.projection.value.inverse).normalized)
     }
 
     toNormalizedSpace(): NormalizedSpacePosition {
@@ -488,7 +489,6 @@ function defaultedLensDescriptor(descriptor: LensDescriptor): Required<LensDescr
     return {
         focalLength: descriptor.focalLength,
         depthRange: descriptor.depthRange ?? [8192, 0.0625],
-        aspectRatio: descriptor.aspectRatio ?? 1
     }
 }
 
@@ -498,7 +498,6 @@ function lensDescriptor(projectionMatrix: spc.Matrix): Required<LensDescriptor> 
     const aspectRatio = p111.x / p111.y
     const [z0, z1] = [-p000.normalized.z, -p111.normalized.z]
     return {
-        aspectRatio: aspectRatio,
         depthRange: [z0 < 0 ? Number.POSITIVE_INFINITY : z0, z1 < 0 ? Number.POSITIVE_INFINITY : z1],
         focalLength: aspectRatio > 1 ? 1 / p111.y : 1 / p111.x,
     }
