@@ -157,8 +157,6 @@ export class GPUView implements View {
         })
 
         this.depthState = this.depthTexture.depthState({ depthCompare: "greater" })
-
-        this.update()
     }
 
     get canvas(): HTMLCanvasElement {
@@ -234,6 +232,7 @@ export class GPUView implements View {
                 this.lightPose.matrix.futureValue = scene.state.lightMat
                 time.forceAdvance()
             }
+            this.update()            
             this.clock.setData(gpu.u32.view([Math.round(Math.random() * 0xFFFFFFFF) | 1]))
             this.device.enqueueCommands("render", encoder => {
                 const attachments = this.defaultAttachments(i === 0, scene.target);
@@ -259,14 +258,11 @@ export class GPUView implements View {
         }
     }
 
-    private async update() {
-        while (true) {
-            await time.future
-            for (const effect of this.effects) {
-                effect()
-            }
-            this.uniformsBuffer.sync()
+    private update() {
+        for (const effect of this.effects) {
+            effect()
         }
+        this.uniformsBuffer.sync()
     }
 
     private defaultAttachments(clear: boolean, target: Scene["target"]) {

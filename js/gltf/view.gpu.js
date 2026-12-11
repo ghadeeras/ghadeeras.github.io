@@ -101,7 +101,6 @@ export class GPUView {
             },
         });
         this.depthState = this.depthTexture.depthState({ depthCompare: "greater" });
-        this.update();
     }
     get canvas() {
         return this.gpuCanvas.element;
@@ -166,6 +165,7 @@ export class GPUView {
                 this.lightPose.matrix.futureValue = scene.state.lightMat;
                 time.forceAdvance();
             }
+            this.update();
             this.clock.setData(gpu.u32.view([Math.round(Math.random() * 0xFFFFFFFF) | 1]));
             this.device.enqueueCommands("render", encoder => {
                 const attachments = this.defaultAttachments(i === 0, scene.target);
@@ -190,14 +190,11 @@ export class GPUView {
             });
         }
     }
-    async update() {
-        while (true) {
-            await time.future;
-            for (const effect of this.effects) {
-                effect();
-            }
-            this.uniformsBuffer.sync();
+    update() {
+        for (const effect of this.effects) {
+            effect();
         }
+        this.uniformsBuffer.sync();
     }
     defaultAttachments(clear, target) {
         const t = target ?? {

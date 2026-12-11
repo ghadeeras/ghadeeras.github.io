@@ -23,7 +23,7 @@ export class VirtualTime {
     }
 
     advance() {
-        this._mutationRequest ??= requestIdleCallback(() => this.mutate())
+        this._mutationRequest ??= requestIdleCallback(() => this.mutate(), { timeout: 16 })
     }
 
     forceAdvance() {
