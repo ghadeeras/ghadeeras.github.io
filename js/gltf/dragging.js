@@ -26,16 +26,16 @@ export class PoseDragging {
         this.camera = camera;
         this.fromPosition = fromPosition;
         this.draggingFunction = draggingFunction;
-        this.originalMatrix = pose.matrix.value;
+        this.originalMatrix = pose.varMatrix.value;
     }
     dragTo(position) {
-        this.pose.matrix.futureValue = this.originalMatrix.mul(this.draggingFunction(position));
+        this.pose.varMatrix.futureValue = this.originalMatrix.mul(this.draggingFunction(position));
     }
     commit() {
-        this.pose.matrix.futureValue = this.pose.matrix.value.orthogonal;
+        this.pose.varMatrix.futureValue = this.pose.varMatrix.value.orthogonal;
     }
     abort() {
-        this.pose.matrix.futureValue = this.originalMatrix;
+        this.pose.varMatrix.futureValue = this.originalMatrix;
     }
 }
 export class ModelRotationDragging extends PoseDragging {
@@ -44,8 +44,8 @@ export class ModelRotationDragging extends PoseDragging {
         this.modelPose = modelPose;
         this.camera = camera;
         this.fromPosition = fromPosition;
-        this.cameraSpaceToModelSpaceMatrix = this.camera.pose.matrix.value.to(this.modelPose.matrix.value);
-        this.cameraSpaceModelDirection = camera.asWorldSpacePosition(modelPose.position).toCameraSpace().position.asDirection().normalized;
+        this.cameraSpaceToModelSpaceMatrix = this.camera.pose.varMatrix.value.to(this.modelPose.varMatrix.value);
+        this.cameraSpaceModelDirection = camera.inWorldSpace(modelPose.position).toCameraSpace().position.asDirection().normalized;
         this.normalizedSpaceFocalLength = camera.cameraSpacePosition(0, 0, -camera.lens.focalLength).toNormalizedSpace().position.z;
         this.modelSpaceFromDirection = this.direction(...fromPosition);
     }
@@ -117,17 +117,17 @@ export class ZoomDragging {
         return new Dragger(p => new ZoomDragging(sensitivity, camera, p));
     }
     dragTo(position) {
-        const newFocalLength = this.zoomer.originalCamera.lens.focalLength * (2 ** (this.power * (this.fromPosition[1] - position[1])));
+        const newFocalLength = this.zoomer.originalCamera.focalLength * (2 ** (this.power * (this.fromPosition[1] - position[1])));
         const { pose, projection } = this.zoomer.to(newFocalLength);
-        this.camera.pose.matrix.futureValue = this.zoomer.originalCamera.pose.matrix.value.mul(pose);
-        this.camera.projection.futureValue = this.zoomer.originalCamera.projection.value.mul(projection);
+        this.camera.pose.varMatrix.futureValue = this.zoomer.originalCamera.view.inverse.mul(pose);
+        this.camera.lens.varProjection.futureValue = this.zoomer.originalCamera.lens.projection.mul(projection);
     }
     commit() {
-        this.camera.pose.matrix.futureValue = this.camera.pose.matrix.value.orthogonal;
+        this.camera.pose.varMatrix.futureValue = this.camera.pose.varMatrix.value.orthogonal;
     }
     abort() {
-        this.camera.pose.matrix.futureValue = this.zoomer.originalCamera.pose.matrix.value;
-        this.camera.projection.futureValue = this.zoomer.originalCamera.projection.value;
+        this.camera.pose.varMatrix.futureValue = this.zoomer.originalCamera.view.inverse;
+        this.camera.lens.varProjection.futureValue = this.zoomer.originalCamera.lens.projection;
     }
 }
 //# sourceMappingURL=dragging.js.map

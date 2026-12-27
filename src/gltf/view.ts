@@ -13,11 +13,11 @@ export interface View {
     
     draw(scenes?: Scene[]): void
 
-    readonly camera: dgee.Camera
+    readonly camera: dgee.MutableCamera
 
-    readonly modelPose: dgee.Pose
+    readonly modelPose: dgee.MutablePose
 
-    readonly lightPose: dgee.Pose
+    readonly lightPose: dgee.MutablePose
 
     readonly canvas: HTMLCanvasElement
 
@@ -33,7 +33,7 @@ export interface View {
 
 export type Scene = {
     state?: {
-        camera: dgee.Camera
+        camera: dgee.StaticCamera
         modelMat: dgee.Matrix
         lightMat: dgee.Matrix
     }

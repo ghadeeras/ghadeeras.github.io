@@ -82,10 +82,29 @@ export class VirtualTime {
     }
 
     latest<C>(array: Var<C>[] | (() => Var<C>[])): Var<C, Var<C>[], C> {
+        let selectedIndex = 0
         return new Var({
             varsSupplier: typeof array === "function" ? array : (() => array), 
             varsLister: v => v, 
-            varsEvaluator: v => v.reduce((a, b) => a.time >= b.time ? a : b).value, 
+            varsEvaluator: v => {
+                let selectedVar = v[selectedIndex]
+                let selectedTime = selectedVar.time
+                for (let i = selectedIndex + 1; i < v.length; i++) {
+                    const nextVar = v[i]
+                    const nextTime = nextVar.time
+                    if (nextTime > selectedTime) {
+                        selectedIndex = i
+                        selectedVar = nextVar
+                        selectedTime = nextTime
+                    }
+                }
+                selectedIndex++
+                try {
+                    return selectedVar.value 
+                } finally {
+                    selectedIndex = 0
+                }
+            }, 
             derivation: a => a
         })
     }
@@ -219,6 +238,10 @@ export class Var<T, S = any, V = any> {
         }
     }
 
+    mutate(mutation: (value: T) => T) {
+        this.futureValue = mutation(this.value)
+    }
+
     retain() {
         this.futureValue = this.value
     }
@@ -232,15 +255,37 @@ export class Var<T, S = any, V = any> {
         })
     }
 
-    mappedTo<R>(mapper: (value: V, oldValue: R | null) => R): Var<R, S, V> {
+    derive<R>(derivation: (variables: V, oldValue: R | null) => R): Var<R, S, V> {
         return new Var({
             ...this._descriptor,
-            derivation: mapper
+            derivation
         })
     }
 
     initially(value: T): Var<T, S, V> {
         return new Var(this._descriptor, value)
+    }
+
+}
+
+export class Effects {
+
+    private effects: Map<Var<any>, (() => void)> = new Map()
+
+    observe<T>(variable: Var<T>, consumer: Var<T> | ((value: T) => void)): this {
+        this.effects.set(variable, variable.effect(consumer))
+        return this
+    }
+
+    discard<T>(variable: Var<T>) {
+        this.effects.delete(variable)
+    }
+
+    perform() {
+        time.forceAdvance()
+        for (const effect of this.effects.values()) {
+            effect()
+        }
     }
 
 }

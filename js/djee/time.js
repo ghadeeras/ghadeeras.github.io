@@ -72,10 +72,30 @@ export class VirtualTime {
         });
     }
     latest(array) {
+        let selectedIndex = 0;
         return new Var({
             varsSupplier: typeof array === "function" ? array : (() => array),
             varsLister: v => v,
-            varsEvaluator: v => v.reduce((a, b) => a.time >= b.time ? a : b).value,
+            varsEvaluator: v => {
+                let selectedVar = v[selectedIndex];
+                let selectedTime = selectedVar.time;
+                for (let i = selectedIndex + 1; i < v.length; i++) {
+                    const nextVar = v[i];
+                    const nextTime = nextVar.time;
+                    if (nextTime > selectedTime) {
+                        selectedIndex = i;
+                        selectedVar = nextVar;
+                        selectedTime = nextTime;
+                    }
+                }
+                selectedIndex++;
+                try {
+                    return selectedVar.value;
+                }
+                finally {
+                    selectedIndex = 0;
+                }
+            },
             derivation: a => a
         });
     }
@@ -181,6 +201,9 @@ export class Var {
             return () => ignore(loop.value);
         }
     }
+    mutate(mutation) {
+        this.futureValue = mutation(this.value);
+    }
     retain() {
         this.futureValue = this.value;
     }
@@ -192,14 +215,32 @@ export class Var {
             derivation: (varValue, oldValue) => mapper(varValue, oldValue)
         });
     }
-    mappedTo(mapper) {
+    derive(derivation) {
         return new Var({
             ...this._descriptor,
-            derivation: mapper
+            derivation
         });
     }
     initially(value) {
         return new Var(this._descriptor, value);
+    }
+}
+export class Effects {
+    constructor() {
+        this.effects = new Map();
+    }
+    observe(variable, consumer) {
+        this.effects.set(variable, variable.effect(consumer));
+        return this;
+    }
+    discard(variable) {
+        this.effects.delete(variable);
+    }
+    perform() {
+        time.forceAdvance();
+        for (const effect of this.effects.values()) {
+            effect();
+        }
     }
 }
 function valuesOf(variables) {

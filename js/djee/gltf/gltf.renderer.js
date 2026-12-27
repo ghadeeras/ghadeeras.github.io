@@ -244,7 +244,7 @@ function collectNodeLevelData(scene) {
     return resources;
 }
 function doCollectNodeLevelData(node, parentMatrix, parentIndex, resources) {
-    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix.value);
+    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.varMatrix.value);
     let index = node.isIdentityMatrix ? parentIndex : null;
     if (index === null && node.meshes.length > 0) {
         index = resources.matrices.length;

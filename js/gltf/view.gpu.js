@@ -3,8 +3,8 @@ import { error } from "gear";
 import * as gpu from "lumen";
 import { glWebGPU } from "webgxx";
 import { gltfMaterialsStruct } from "../djee/gltf.gpu.js";
-import { gltf, gltf_gpu, Matrix, Pose } from "../djee/index.js";
-import { time } from "../djee/time.js";
+import { gltf, gltf_gpu, Matrix, MutablePose } from "../djee/index.js";
+import { Effects, time } from "../djee/time.js";
 const uniformsStruct = gpu.struct({
     mat: gpu.struct({
         positions: gpu.mat4x4,
@@ -33,23 +33,23 @@ export class GPUView {
         this.skyVertexShader = skyVertexShader;
         this.skyFragmentShader = skyFragmentShader;
         this.renderer = null;
-        this._modelPose = new Pose(new Matrix(mat4.identity()));
-        this._lightPose = new Pose(new Matrix(mat4.scaling(1, -1, -1)));
-        this._camera = gltf.graph.defaultCamera().clone();
+        this._modelPose = new MutablePose({ modelMatrix: new Matrix(mat4.identity()), targetDistance: 1 });
+        this._lightPose = new MutablePose({ modelMatrix: new Matrix(mat4.scaling(1, -1, -1)), targetDistance: 1 });
+        this._camera = gltf.graph.defaultCamera().toMutable();
         this._modelView = time
-            .array([this._camera.pose.matrix, this.modelPose.matrix])
-            .mappedTo(([cameraMat, modelMat]) => {
+            .array([this._camera.pose.varMatrix, this.modelPose.varMatrix])
+            .derive(([cameraMat, modelMat]) => {
             const m = cameraMat.inverse.mul(modelMat);
             return { positions: m.mat4, normals: m.comatrix.mat4 };
         });
-        this.effects = [
-            this.modelPose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
-            this.camera.pose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
-            this.camera.lens.projection.effect(() => this.uniforms.projectionMat = this.camera.projection.value.mat4),
-            this.lightPose.matrix.effect(() => this.uniforms.lightPos = this.lightPose.position.asDirection().length !== 0
-                ? this.lightPose.matrix.value.mat4[3]
-                : vec4.scale(this.lightPose.matrix.value.mat4[2], -1)),
-        ];
+        this.effects = new Effects()
+            .observe(this.modelPose.varMatrix, () => this.uniforms.mat = this._modelView.value)
+            .observe(this.camera.pose.varMatrix, () => this.uniforms.mat = this._modelView.value)
+            .observe(this.camera.lens.varProjection, () => this.uniforms.projectionMat = this.camera.projection.mat4)
+            .observe(this.camera.raster.varSize, () => this.uniforms.projectionMat = this.camera.projection.mat4)
+            .observe(this.lightPose.varMatrix, () => this.uniforms.lightPos = this.lightPose.position.asDirection().length !== 0
+            ? this.lightPose.varMatrix.value.mat4[3]
+            : vec4.scale(this.lightPose.varMatrix.value.mat4[2], -1));
         this.gpuCanvas = device.canvas(canvasId, 4);
         this.depthTexture = this.gpuCanvas.depthTexture();
         this.uniformsBuffer = device.syncBuffer({
@@ -126,7 +126,7 @@ export class GPUView {
     async loadModel(modelUri) {
         const model = await gltf.graph.Model.create(modelUri);
         this.camera.copyFrom(model.scene.cameras[0]);
-        this.modelPose.matrix.futureValue = new Matrix(mat4.identity());
+        this.modelPose.varMatrix.futureValue = new Matrix(mat4.identity());
         if (this.renderer !== null) {
             this.renderer.destroy();
             this.renderer = null;
@@ -153,7 +153,7 @@ export class GPUView {
     resize() {
         this.gpuCanvas.resize();
         this.depthTexture.size = this.gpuCanvas.size;
-        this.camera.raster.futureSize = [this.gpuCanvas.element.width, this.gpuCanvas.element.height];
+        this.camera.raster.varSize.futureValue = [this.canvas.width, this.canvas.height];
     }
     draw(scenes = [{}]) {
         for (let i = 0; i < scenes.length; i++) {
@@ -161,9 +161,8 @@ export class GPUView {
             const viewport = scene.viewport ?? [0, 0, this.canvas.width, this.canvas.height];
             if (scene.state !== undefined) {
                 this.camera.copyFrom(scene.state.camera, false);
-                this.modelPose.matrix.futureValue = scene.state.modelMat;
-                this.lightPose.matrix.futureValue = scene.state.lightMat;
-                time.forceAdvance();
+                this.modelPose.varMatrix.futureValue = scene.state.modelMat;
+                this.lightPose.varMatrix.futureValue = scene.state.lightMat;
             }
             this.update();
             this.clock.setData(gpu.u32.view([Math.round(Math.random() * 0xFFFFFFFF) | 1]));
@@ -191,9 +190,7 @@ export class GPUView {
         }
     }
     update() {
-        for (const effect of this.effects) {
-            effect();
-        }
+        this.effects.perform();
         this.uniformsBuffer.sync();
     }
     defaultAttachments(clear, target) {

@@ -1,98 +1,122 @@
 import { Direction, Matrix, Position } from "./space.js";
 import { time } from "./time.js";
-export class Pose {
-    constructor(descriptorOrMatrix) {
-        const matrix = time.latest(() => [matrixFromDescriptor, matrixFromInverse]);
-        const descriptor = time
-            .from(() => this._matrix)
-            .mappedTo((matrix, d) => poseDescriptor(matrix, d !== null ? d.position.distanceTo(d.target) : 1));
-        if (descriptorOrMatrix instanceof Matrix) {
-            this._matrix = matrix.initially(descriptorOrMatrix);
-            this._descriptor = descriptor;
-        }
-        else {
-            this._matrix = matrix;
-            this._descriptor = descriptor.initially(descriptorOrMatrix);
-        }
-        this._inverseMatrix = time
-            .from(() => this._matrix)
-            .mappedTo(m => m.inverse);
-        const matrixFromDescriptor = this._descriptor.map(descriptor => this.newMatrix(descriptor));
-        const matrixFromInverse = this._inverseMatrix.map(m => m.inverse);
+class PoseBase {
+    get modelMatrix() {
+        return this.matrix.modelMatrix;
     }
-    get descriptor() {
-        return { ...this._descriptor.value };
-    }
-    get matrix() {
-        return this._matrix;
-    }
-    get inverseMatrix() {
-        return this._inverseMatrix;
+    get targetDistance() {
+        return this.matrix.targetDistance;
     }
     get rightDirection() {
-        return Direction.from(this.matrix.value.x);
+        return Direction.from(this.modelMatrix.x);
     }
     get upDirection() {
-        return Direction.from(this.matrix.value.y);
+        return Direction.from(this.modelMatrix.y);
     }
     get backDirection() {
-        return Direction.from(this.matrix.value.z);
+        return Direction.from(this.modelMatrix.z);
     }
     get position() {
-        return Position.from(this.matrix.value.origin);
-    }
-    get futurePosition() {
-        return this._descriptor.futureValue;
-    }
-    set futurePosition(p) {
-        this.setPositionAndTarget(p, this.target);
+        return Position.from(this.modelMatrix.origin);
     }
     get target() {
-        return this._descriptor.value.target;
-    }
-    get futureTarget() {
-        return this._descriptor.futureValue;
-    }
-    set futureTarget(p) {
-        this.setPositionAndTarget(this.position, p);
+        return this.descriptor.target;
     }
     get scaling() {
-        return this._descriptor.value.scaling;
+        return this.descriptor.scaling;
     }
-    get futureScaling() {
-        return this._descriptor.futureValue;
+    toStatic() {
+        return new StaticPose(this.matrix);
     }
-    set futureScaling(s) {
-        this._descriptor.futureValue = { ...this.descriptor, scaling: s };
+    toMutable() {
+        return new MutablePose(this.matrix);
     }
-    setPositionAndTarget(position, target) {
-        this._descriptor.futureValue = { position, target, upDirection: this.newUpDirection(position, target), scaling: this._descriptor.value.scaling };
+}
+export class StaticPose extends PoseBase {
+    constructor(descriptorOrMatrix) {
+        super();
+        if ("modelMatrix" in descriptorOrMatrix) {
+            this._descriptor = null;
+            this._matrix = descriptorOrMatrix;
+        }
+        else {
+            this._descriptor = descriptorOrMatrix;
+            this._matrix = null;
+        }
     }
-    newUpDirection(newPosition, newTarget) {
-        const newBackDirection = newTarget.directionTo(newPosition);
-        const rotation = this.backDirection.rotationTo(newBackDirection);
-        return this.upDirection.apply(rotation);
+    get descriptor() {
+        return this._descriptor ?? (this._descriptor = asPoseDescriptor(this.matrix));
     }
-    newMatrix(descriptor) {
-        const backDirection = descriptor.target.directionTo(descriptor.position).normalized;
-        const rightDirection = descriptor.upDirection.cross(backDirection).normalized;
-        const upDirection = backDirection.cross(rightDirection);
-        return new Matrix([
+    get matrix() {
+        return this._matrix ?? (this._matrix = asPoseMatrix(this.descriptor));
+    }
+    toStatic() {
+        return this;
+    }
+}
+export class MutablePose extends PoseBase {
+    constructor(descriptorOrMatrix) {
+        super();
+        const matrix = time.latest(() => [
+            this._descriptor.map(asPoseMatrix),
+            time.structure(() => ({ modelMatrix: this._modelMatrix, targetDistance: this._targetDistance })),
+        ]);
+        const descriptor = time.from(() => this._matrix).derive(asPoseDescriptor);
+        if ("modelMatrix" in descriptorOrMatrix) {
+            this._descriptor = descriptor;
+            this._matrix = matrix.initially(descriptorOrMatrix);
+        }
+        else {
+            this._descriptor = descriptor.initially(descriptorOrMatrix);
+            this._matrix = matrix;
+        }
+        this._modelMatrix = time.latest(() => [
+            this._inverseMatrix.map(m => m.inverse),
+            this._matrix.map(m => m.modelMatrix),
+        ]);
+        this._targetDistance = this._matrix.map(m => m.targetDistance);
+        this._inverseMatrix = this._modelMatrix.map(m => m.inverse);
+    }
+    get descriptor() {
+        return this._descriptor.value;
+    }
+    get matrix() {
+        return this._matrix.value;
+    }
+    get varMatrix() {
+        return this._modelMatrix;
+    }
+    get varInverseMatrix() {
+        return this._inverseMatrix;
+    }
+    get varTargetDistance() {
+        return this._targetDistance;
+    }
+}
+function asPoseMatrix(descriptor) {
+    const targetToPosition = descriptor.target.directionTo(descriptor.position);
+    const targetDistance = targetToPosition.length;
+    const backDirection = targetToPosition.scale(1 / targetDistance);
+    const rightDirection = descriptor.upDirection.cross(backDirection).normalized;
+    const upDirection = backDirection.cross(rightDirection);
+    return {
+        modelMatrix: new Matrix([
             rightDirection.scale(descriptor.scaling).vec4,
             upDirection.scale(descriptor.scaling).vec4,
             backDirection.scale(descriptor.scaling).vec4,
             descriptor.position.vec4
-        ]);
-    }
+        ]),
+        targetDistance
+    };
 }
-function poseDescriptor(matrix, distanceToTarget = 1) {
+function asPoseDescriptor(poseMatrix) {
+    const matrix = poseMatrix.modelMatrix;
     const position = Position.from(matrix.origin);
-    const newDescriptor = {
+    return {
         position,
-        target: position.minus(Direction.from(matrix.z).normalized.scale(distanceToTarget)),
+        target: position.minus(Direction.from(matrix.z).normalized.scale(poseMatrix.targetDistance)),
         upDirection: Direction.from(matrix.y).normalized,
         scaling: Math.cbrt(matrix.determinant)
     };
-    return newDescriptor;
 }
 //# sourceMappingURL=pose.js.map

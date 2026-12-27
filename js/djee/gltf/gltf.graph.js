@@ -1,7 +1,7 @@
-import { isIdentity, mat3, mat4, vec3, vec4 } from "aether";
+import { isIdentity, mat3, mat4, quat, vec3, vec4 } from "aether";
 import * as aetherX from '../../utils/aether.js';
-import { Camera } from "../camera.js";
-import { Pose } from "../pose.js";
+import { StaticCamera, StaticLens, StaticRaster } from "../camera.js";
+import { MutablePose, StaticPose } from "../pose.js";
 import { Direction, Matrix, Position } from "../space.js";
 import * as utils from '../utils.js';
 import * as gltf from './gltf.js';
@@ -62,12 +62,12 @@ export class Scene extends IdentifiableObject {
 export class Node extends IdentifiableObject {
     constructor(node, i, meshes, cameras, nodes) {
         super(`node#${i}`);
-        this.pose = new Pose(gltf.matrixOf(node));
-        this.isIdentityMatrix = isIdentity(this.pose.matrix.value.mat4);
+        this.pose = new MutablePose(matrixOf(node));
+        this.isIdentityMatrix = isIdentity(this.pose.varMatrix.value.mat4);
         this.cameras = node.camera !== undefined ? [cameras[node.camera]] : [];
         this.meshes = node.mesh !== undefined ? [meshes[node.mesh]] : [];
         this.children = node.children !== undefined ? node.children.map(child => nodes[child]()) : [];
-        this.range = aetherX.applyMatrixToRange(this.pose.matrix.value.mat4, aetherX.union([
+        this.range = aetherX.applyMatrixToRange(this.pose.varMatrix.value.mat4, aetherX.union([
             aetherX.union(this.meshes.map(mesh => mesh.range)),
             aetherX.union(this.children.map(child => child.range))
         ]));
@@ -187,7 +187,7 @@ function newCamera(camera, pose = {
     upDirection: Direction.of(0, 1, 0),
     scaling: 1,
 }) {
-    return new Camera(pose, camera.type === "perspective" ? {
+    return new StaticCamera(new StaticPose(pose), new StaticLens(camera.type === "perspective" ? {
         focalLength: 1.0 / Math.tan(0.5 * camera.perspective.yfov),
         // aspectRatio: camera.perspective.aspectRatio,
         depthRange: [camera.perspective.zfar ?? Number.POSITIVE_INFINITY, camera.perspective.znear]
@@ -195,7 +195,7 @@ function newCamera(camera, pose = {
         focalLength: Math.min(camera.orthographic.xmag, camera.orthographic.ymag),
         // aspectRatio: camera.orthographic.xmag / camera.orthographic.ymag,
         depthRange: [camera.orthographic.zfar, camera.orthographic.znear]
-    }, [1024, 1024]);
+    }), new StaticRaster({ x: 0, y: 0, width: 1024, height: 1024 }));
 }
 export function defaultCamera(range = [[-1, -1, -1], [1, 1, 1]]) {
     const [from, to] = range;
@@ -249,12 +249,27 @@ function collectSceneCameras(scene) {
     return cameras;
 }
 function collectNodeCameras(node, parentMatrix, cameras) {
-    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.matrix.value);
+    const matrix = node.isIdentityMatrix ? parentMatrix : parentMatrix.mul(node.pose.varMatrix.value);
     for (const camera of node.cameras) {
-        cameras.push(new Camera(matrix.orthogonal, camera.lens.descriptor, camera.raster.size));
+        cameras.push(StaticCamera.create(matrix.inverse.orthogonal, camera.projection, camera.viewport));
     }
     for (const child of node.children) {
         collectNodeCameras(child, matrix, cameras);
     }
+}
+function matrixOf(node) {
+    let matrix = node.matrix !== undefined ?
+        Matrix.from(node.matrix) :
+        Matrix.identity();
+    matrix = node.translation !== undefined ?
+        matrix.mul(Matrix.translation(...node.translation)) :
+        matrix;
+    matrix = node.rotation !== undefined ?
+        matrix.mul(new Matrix(quat.toMat4(node.rotation))) :
+        matrix;
+    matrix = node.scale !== undefined ?
+        matrix.mul(Matrix.scaling(...node.scale)) :
+        matrix;
+    return { modelMatrix: matrix, targetDistance: 1 };
 }
 //# sourceMappingURL=gltf.graph.js.map

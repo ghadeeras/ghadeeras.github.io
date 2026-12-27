@@ -1,7 +1,7 @@
 import * as aether from "aether";
 import * as gear from "gear";
 import { xrCompatible } from "webgxx";
-import { Camera, Matrix } from "../djee/index.js";
+import { Matrix, StaticCamera } from "../djee/index.js";
 import * as dragging from "../utils/dragging.js";
 import { Palette2D } from "../utils/palette.js";
 import * as xr from "../utils/xr.js";
@@ -198,7 +198,7 @@ class GLTFToy {
     }
     xrRender(frames) {
         const scenes = frames.map(frame => {
-            const camera = new Camera(Matrix.from(frame.view.transform.matrix), this.xrMatrix.mul(Matrix.from(frame.view.projectionMatrix)), [frame.viewport.width, frame.viewport.height]);
+            const camera = StaticCamera.create(Matrix.from(frame.view.transform.inverse.matrix), this.xrMatrix.mul(Matrix.from(frame.view.projectionMatrix)), frame.viewport);
             const matrices = [...frame.wrapped.session.inputSources]
                 .sort((s1, s2) => s1.handedness < s2.handedness ? 1 : s1.handedness == s2.handedness ? 0 : -1)
                 .map(s => frame.wrapped.getPose(s.targetRaySpace, frame.space))
@@ -209,7 +209,7 @@ class GLTFToy {
                 ? matrices[0].mul(Matrix.scaling(0.125)).mul(this._modelCenteringMatrix)
                 : Matrix.translation(0, 0, -2);
             const lightMat = matrices[1] !== undefined
-                ? camera.view.value.mul(matrices[1])
+                ? camera.view.mul(matrices[1])
                 : Matrix.translation(0, 0, 100);
             return {
                 target: this.xrTarget,
@@ -222,15 +222,15 @@ class GLTFToy {
     snapshot(controller) {
         return {
             cameraIndex: this.cameraIndex,
-            modelMat: this.view.modelPose.matrix.value,
-            lightMat: this.view.lightPose.matrix.value,
+            modelMat: this.view.modelPose.varMatrix.value,
+            lightMat: this.view.lightPose.varMatrix.value,
             animationPaused: controller.animationPaused
         };
     }
     restore(snapshot, controller) {
         this.cameraIndex = snapshot.cameraIndex;
-        this.view.modelPose.matrix.futureValue = snapshot.modelMat;
-        this.view.lightPose.matrix.futureValue = snapshot.lightMat;
+        this.view.modelPose.varMatrix.futureValue = snapshot.modelMat;
+        this.view.lightPose.varMatrix.futureValue = snapshot.lightMat;
         controller.animationPaused = snapshot.animationPaused;
         this.view.resize();
         if (this.xrTarget !== undefined) {

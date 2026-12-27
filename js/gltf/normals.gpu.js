@@ -1,6 +1,6 @@
 import { mat4 } from "aether";
 import * as gpu from "lumen";
-import { gltf, gltf_gpu, Matrix, Pose } from "../djee/index.js";
+import { gltf, gltf_gpu, Matrix, MutablePose } from "../djee/index.js";
 import { time } from "../djee/time.js";
 const uniformsStruct = gpu.struct({
     mat: gpu.struct({
@@ -14,19 +14,20 @@ export class NormalsRenderer {
         this.shaderModule = shaderModule;
         this.depthTexture = depthTexture;
         this.renderer = null;
-        this._modelPose = new Pose(new Matrix(mat4.identity()));
-        this._lightPose = new Pose(new Matrix(mat4.identity()));
-        this._camera = gltf.graph.defaultCamera().clone();
+        this._modelPose = new MutablePose({ modelMatrix: new Matrix(mat4.identity()), targetDistance: 1 });
+        this._lightPose = new MutablePose({ modelMatrix: new Matrix(mat4.scaling(1, -1, -1)), targetDistance: 1 });
+        this._camera = gltf.graph.defaultCamera().toMutable();
         this._modelView = time
-            .array([this._camera.pose.matrix, this.modelPose.matrix])
-            .mappedTo(([cameraMat, modelMat]) => {
+            .array([this._camera.pose.varMatrix, this.modelPose.varMatrix])
+            .derive(([cameraMat, modelMat]) => {
             const m = cameraMat.inverse.mul(modelMat);
             return { positions: m.mat4, normals: m.comatrix.mat4 };
         });
         this.effects = [
-            this.modelPose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
-            this.camera.pose.matrix.effect(() => this.uniforms.mat = this._modelView.value),
-            this.camera.lens.projection.effect(() => this.uniforms.projectionMat = this.camera.projection.value.mat4),
+            this.modelPose.varMatrix.effect(() => this.uniforms.mat = this._modelView.value),
+            this.camera.pose.varMatrix.effect(() => this.uniforms.mat = this._modelView.value),
+            this.camera.lens.varProjection.effect(() => this.uniforms.projectionMat = this.camera.projection.mat4),
+            this.camera.raster.varSize.effect(() => this.uniforms.projectionMat = this.camera.projection.mat4),
         ];
         this.device = shaderModule.device;
         this.uniformsBuffer = this.device.syncBuffer({
@@ -71,7 +72,7 @@ export class NormalsRenderer {
     async loadModel(modelUri) {
         const model = await gltf.graph.Model.create(modelUri);
         this.camera.copyFrom(model.scene.cameras[0]);
-        this.modelPose.matrix.futureValue = new Matrix(mat4.identity());
+        this.modelPose.varMatrix.futureValue = new Matrix(mat4.identity());
         if (this.renderer !== null) {
             this.renderer.destroy();
             this.renderer = null;
@@ -90,7 +91,7 @@ export class NormalsRenderer {
     }
     resize(width, height) {
         this.depthTexture.size = { width, height };
-        this._camera.raster.futureSize = [width, height];
+        this._camera.raster.varSize.futureValue = [width, height];
     }
     render(encoder, attachment) {
         const passDescriptor = {

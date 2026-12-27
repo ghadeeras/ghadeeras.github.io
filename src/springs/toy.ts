@@ -179,10 +179,10 @@ class Particle {
         this.acceleration = time.variable(acceleration)
         this.velocity = time
             .structure(() => ({ a: this.acceleration, dt: this.deltaTime }))
-            .mappedTo<Vec2>(({a, dt}, v) => vec2.add(vec2.scale(a, dt), v ?? velocity))
+            .derive<Vec2>(({a, dt}, v) => vec2.add(vec2.scale(a, dt), v ?? velocity))
         this.position = time
             .structure(() => ({ a: this.acceleration, v: this.velocity, dt: this.deltaTime }))
-            .mappedTo<Vec2>(({a, v, dt}, p) => vec2.add(vec2.scale(vec2.add(vec2.scale(a, 0.5 * dt), v), dt), p ?? position))
+            .derive<Vec2>(({a, v, dt}, p) => vec2.add(vec2.scale(vec2.add(vec2.scale(a, 0.5 * dt), v), dt), p ?? position))
     }
 
     pin() {
@@ -207,7 +207,7 @@ class Spring {
     ) {
         const tensions = this.neighbors.map(neighbor => time
             .structure(() => ({ p: this.particle.position, n: neighbor.position }))
-            .mappedTo(({p, n}) => {
+            .derive(({p, n}) => {
                 const delta = vec2.sub(n, p)
                 const distance = vec2.length(delta)
                 const stretch = distance - this.length
@@ -219,7 +219,7 @@ class Spring {
         const frictionForce = particle.velocity.map(v => vec2.scale(v, -this.friction))
         const force = time
             .array(() => [frictionForce, ...tensions])
-            .mappedTo(forces => forces.reduce((f1, f2) => vec2.add(f1, f2), [0, 0]))
+            .derive(forces => forces.reduce((f1, f2) => vec2.add(f1, f2), [0, 0]))
         this.acceleration = force.map(f => vec2.scale(f, 1 / this.particle.mass))
     }
 
