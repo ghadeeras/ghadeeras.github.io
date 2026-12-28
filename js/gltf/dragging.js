@@ -21,15 +21,19 @@ export class Dragger {
     }
 }
 export class PoseDragging {
-    constructor(pose, camera, fromPosition, draggingFunction) {
+    constructor(pose, camera, fromPosition, local, draggingFunction) {
         this.pose = pose;
         this.camera = camera;
         this.fromPosition = fromPosition;
+        this.local = local;
         this.draggingFunction = draggingFunction;
         this.originalMatrix = pose.varMatrix.value;
     }
     dragTo(position) {
-        this.pose.varMatrix.futureValue = this.originalMatrix.mul(this.draggingFunction(position));
+        const draggingMatrix = this.draggingFunction(position);
+        this.pose.varMatrix.futureValue = this.local
+            ? this.originalMatrix.mul(draggingMatrix)
+            : draggingMatrix.mul(this.originalMatrix);
     }
     commit() {
         this.pose.varMatrix.futureValue = this.pose.varMatrix.value.orthogonal;
@@ -40,7 +44,7 @@ export class PoseDragging {
 }
 export class ModelRotationDragging extends PoseDragging {
     constructor(modelPose, camera, fromPosition) {
-        super(modelPose, camera, fromPosition, toPosition => this.to(toPosition));
+        super(modelPose, camera, fromPosition, true, toPosition => this.to(toPosition));
         this.modelPose = modelPose;
         this.camera = camera;
         this.fromPosition = fromPosition;
@@ -66,26 +70,24 @@ export class ModelRotationDragging extends PoseDragging {
     }
 }
 export class CameraRotationDragging extends PoseDragging {
-    constructor(inverse, pose, camera, fromPosition) {
-        super(pose, camera, fromPosition, toPosition => this.rotator.to(...toPosition));
+    constructor(pose, camera, fromPosition) {
+        super(pose, camera, fromPosition, pose === camera.pose, toPosition => this.rotator.to(...toPosition));
         this.pose = pose;
         this.camera = camera;
         this.fromPosition = fromPosition;
-        this.rotator = camera.rotateFrom(...fromPosition, inverse);
+        const rotator = camera.rotateFrom(...fromPosition);
+        this.rotator = pose === camera.pose ? rotator : rotator.inWorldSpace();
     }
-    static ofCamera(camera, inverse = true) {
-        return new Dragger(fromPosition => new CameraRotationDragging(inverse, camera.pose, camera, fromPosition));
+    static ofCamera(camera) {
+        return new Dragger(fromPosition => new CameraRotationDragging(camera.pose, camera, fromPosition));
     }
-    static of(pose, camera, inverse = false) {
-        return new Dragger(fromPosition => new CameraRotationDragging(inverse, pose, camera, fromPosition));
-    }
-    to(x, y) {
-        return this.rotator.to(x, y);
+    static of(pose, camera) {
+        return new Dragger(fromPosition => new CameraRotationDragging(pose, camera, fromPosition));
     }
 }
 export class CameraSlidingDragging extends PoseDragging {
     constructor(camera, fromPosition) {
-        super(camera.pose, camera, fromPosition, toPosition => this.slider.to(...toPosition));
+        super(camera.pose, camera, fromPosition, true, toPosition => this.slider.to(...toPosition));
         this.camera = camera;
         this.fromPosition = fromPosition;
         this.slider = camera.translateFrom(...fromPosition);
@@ -96,7 +98,7 @@ export class CameraSlidingDragging extends PoseDragging {
 }
 export class ScaleDragging extends PoseDragging {
     constructor(sensitivity, pose, camera, fromPosition) {
-        super(pose, camera, fromPosition, toPosition => Matrix.scaling(2 ** (this.power * (this.fromPosition[1] - toPosition[1]))));
+        super(pose, camera, fromPosition, true, toPosition => Matrix.scaling(2 ** (this.power * (this.fromPosition[1] - toPosition[1]))));
         this.pose = pose;
         this.camera = camera;
         this.fromPosition = fromPosition;

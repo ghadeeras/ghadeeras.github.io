@@ -67,7 +67,7 @@ export class GPUView implements View {
     private renderer: GLTFRenderer<any, any, any, any, any, any, any> | null = null
 
     private _modelPose = new MutablePose({ modelMatrix: new Matrix(mat4.identity()), targetDistance: 1 })
-    private _lightPose = new MutablePose({ modelMatrix: new Matrix(mat4.scaling(1, -1, -1)), targetDistance: 1 })
+    private _lightPose = new MutablePose({ modelMatrix: new Matrix(mat4.identity()), targetDistance: 1 })
     private _camera: MutableCamera = gltf.graph.defaultCamera().toMutable()
     private _modelView = time
         .array([this._camera.pose.varMatrix, this.modelPose.varMatrix])
@@ -81,10 +81,10 @@ export class GPUView implements View {
         .observe(this.camera.pose.varMatrix, () => this.uniforms.mat = this._modelView.value)
         .observe(this.camera.lens.varProjection, () => this.uniforms.projectionMat = this.camera.projection.mat4)
         .observe(this.camera.raster.varSize, () => this.uniforms.projectionMat = this.camera.projection.mat4)
-        .observe(this.lightPose.varMatrix, () => this.uniforms.lightPos = this.lightPose.position.asDirection().length !== 0 
-            ? this.lightPose.varMatrix.value.mat4[3] 
-            : vec4.scale(this.lightPose.varMatrix.value.mat4[2], -1)
-        )
+        .observe(time.array([this.lightPose.varMatrix, this.camera.pose.varMatrix]), () => this.uniforms.lightPos = mat4.apply(this.camera.view.mat4, this.lightPose.position.asDirection().length !== 0 
+            ? this.lightPose.varMatrix.value.origin 
+            : this.lightPose.varMatrix.value.z
+        ))
 
     constructor(
         readonly device: gpu.Device,
@@ -189,13 +189,14 @@ export class GPUView implements View {
 
     async loadModel(modelUri: string): Promise<gltf.graph.Model> {
         const model = await gltf.graph.Model.create(modelUri);
-        this.camera.copyFrom(model.scene.cameras[0])
-        this.modelPose.varMatrix.futureValue = new Matrix(mat4.identity())
         if (this.renderer !== null) {
             this.renderer.destroy();
             this.renderer = null;
         }
         this.renderer = await this.rendererFactory.newInstance(model);
+        this.camera.copyFrom(model.scene.cameras[0])
+        this.modelPose.varMatrix.futureValue = new Matrix(mat4.identity())
+        this.lightPose.varMatrix.futureValue = model.scene.cameras[0].pose.modelMatrix.withoutTranslation
         return model
     }
 

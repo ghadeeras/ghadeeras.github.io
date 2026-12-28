@@ -27,7 +27,8 @@ export interface Camera {
     inCameraSpace(position: Position): CameraSpacePosition
     worldSpacePosition(x: number, y: number, z: number): WorldSpacePosition
     inWorldSpace(position: Position): WorldSpacePosition
-    rayDirection(x: number, y: number): Direction
+    cameraSpaceRayDirection(x: number, y: number): Direction
+    worldSpaceRayDirection(x: number, y: number): Direction
 
 }
 
@@ -139,12 +140,16 @@ abstract class CameraBase implements Camera {
         return new WorldSpacePosition(this, position)
     }
 
-    rayDirection(x: number, y: number): Direction {
+    cameraSpaceRayDirection(x: number, y: number): Direction {
         return this.screenSpacePosition(x, y).toCameraSpace().position.asDirection()
     }
 
+    worldSpaceRayDirection(x: number, y: number): Direction {
+        return this.cameraSpaceRayDirection(x, y).apply(this.pose.modelMatrix)
+    }
+
     rotateFrom(fromX: number, fromY: number, inverse: boolean = false): CameraRotator {
-        return new CameraRotator(this, fromX, fromY, inverse, null)
+        return new CameraRotator(this, fromX, fromY, inverse)
     }
 
     rollFrom(fromX: number, fromY: number): CameraRoller {
@@ -606,16 +611,16 @@ class BaseCameraRotator {
         camera: Camera, 
         protected fromX: number, protected fromY: number, 
         protected inverse: boolean,
-        private rotationCenter: CameraSpacePosition | null, 
-        private cameraSpaceDirection: (camera: Camera, x: number, y: number) => Direction, 
+        protected rotationCenter: CameraSpacePosition | null, 
+        private direction: (camera: Camera, x: number, y: number) => Direction, 
     ) {
         this.originalCamera = camera.toStatic()
-        this.fromDirection = cameraSpaceDirection(camera, fromX, fromY)
+        this.fromDirection = direction(camera, fromX, fromY)
         this.centeringMatrix = this.rotationCenter !== null ? this.rotationCenter.position.asTranslation() : null
     }
 
     to(toX: number, toY: number): Matrix {
-        const toDirection = this.cameraSpaceDirection(this.originalCamera, toX, toY)
+        const toDirection = this.direction(this.originalCamera, toX, toY)
         const rotation = this.inverse ? toDirection.rotationTo(this.fromDirection) : this.fromDirection.rotationTo(toDirection)
         return this.centeringMatrix !== null ? this.centeringMatrix.sandwich(rotation) : rotation
     }
@@ -624,8 +629,11 @@ class BaseCameraRotator {
 
 export class CameraRotator extends BaseCameraRotator {
 
-    constructor(camera: Camera, fromX: number, fromY: number, inverse: boolean, rotationCenter: CameraSpacePosition | null) {
-        super(camera, fromX, fromY, inverse, rotationCenter, (camera, x, y) => camera.rayDirection(x, y))
+    constructor(camera: Camera, fromX: number, fromY: number, inverse: boolean, rotationCenter: CameraSpacePosition | null = null, inCameraSpace: boolean = true) {
+        super(camera, fromX, fromY, inverse, rotationCenter, inCameraSpace 
+            ? (camera, x, y) => camera.cameraSpaceRayDirection(x, y)
+            : (camera, x, y) => camera.worldSpaceRayDirection(x, y)
+        )
     }
 
     aroundCameraTarget(): CameraRotator {
@@ -634,6 +642,10 @@ export class CameraRotator extends BaseCameraRotator {
 
     around(rotationCenter: CameraSpacePosition): CameraRotator {
         return new CameraRotator(this.originalCamera, this.fromX, this.fromY, this.inverse, rotationCenter)
+    }
+
+    inWorldSpace(): CameraRotator {
+        return new CameraRotator(this.originalCamera, this.fromX, this.fromY, this.inverse, this.rotationCenter, false)
     }
 
 }
@@ -645,8 +657,8 @@ export class CameraRoller extends BaseCameraRotator {
     }
 
     private static directionFunction(camera: Camera, centerX: number, centerY: number): (camera: Camera, x: number, y: number) => Direction {
-        const spinAxis = camera.rayDirection(centerX, centerY)
-        return (camera, x, y) => camera.rayDirection(x, y).reject(spinAxis)
+        const spinAxis = camera.cameraSpaceRayDirection(centerX, centerY)
+        return (camera, x, y) => camera.cameraSpaceRayDirection(x, y).reject(spinAxis)
     }
 
     around(centerX: number, centerY: number): CameraRoller {
@@ -664,7 +676,7 @@ export class Zoomer {
 
     constructor(camera: Camera, x: number, y: number) {
         this.originalCamera = camera.toStatic()
-        this.zoomDirection = camera.rayDirection(x, y)
+        this.zoomDirection = camera.cameraSpaceRayDirection(x, y)
         this.oldFocalLengthReciprocal = 1 / this.originalCamera.focalLength
     }
 

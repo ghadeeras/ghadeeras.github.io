@@ -50,13 +50,17 @@ export class PoseDragging implements InProgressDragging {
         readonly pose: MutablePose,
         readonly camera: MutableCamera,
         readonly fromPosition: gear.loops.PointerPosition,
+        readonly local: boolean,
         readonly draggingFunction: (toPosition: gear.loops.PointerPosition) => Matrix
     ) {
         this.originalMatrix = pose.varMatrix.value
     }
 
     dragTo(position: gear.loops.PointerPosition): void {
-        this.pose.varMatrix.futureValue = this.originalMatrix.mul(this.draggingFunction(position))
+        const draggingMatrix = this.draggingFunction(position)
+        this.pose.varMatrix.futureValue = this.local 
+            ? this.originalMatrix.mul(draggingMatrix) 
+            : draggingMatrix.mul(this.originalMatrix)
     }
 
     commit(): void {
@@ -77,7 +81,7 @@ export class ModelRotationDragging extends PoseDragging {
     private modelSpaceFromDirection: Direction
     
     private constructor(readonly modelPose: MutablePose, readonly camera: MutableCamera, readonly fromPosition: gear.loops.PointerPosition) {
-        super(modelPose, camera, fromPosition, toPosition => this.to(toPosition))
+        super(modelPose, camera, fromPosition, true, toPosition => this.to(toPosition))
         this.cameraSpaceToModelSpaceMatrix = this.camera.pose.varMatrix.value.to(this.modelPose.varMatrix.value)
         this.cameraSpaceModelDirection = camera.inWorldSpace(modelPose.position).toCameraSpace().position.asDirection().normalized
         this.normalizedSpaceFocalLength = camera.cameraSpacePosition(0, 0, -camera.lens.focalLength).toNormalizedSpace().position.z
@@ -108,21 +112,18 @@ export class CameraRotationDragging extends PoseDragging {
     
     private rotator: CameraRotator
     
-    private constructor(inverse: boolean, readonly pose: MutablePose, readonly camera: MutableCamera, readonly fromPosition: gear.loops.PointerPosition) {
-        super(pose, camera, fromPosition, toPosition => this.rotator.to(...toPosition))
-        this.rotator = camera.rotateFrom(...fromPosition, inverse)
+    private constructor(readonly pose: MutablePose, readonly camera: MutableCamera, readonly fromPosition: gear.loops.PointerPosition) {
+        super(pose, camera, fromPosition, pose === camera.pose, toPosition => this.rotator.to(...toPosition))
+        const rotator = camera.rotateFrom(...fromPosition)
+        this.rotator = pose === camera.pose ? rotator : rotator.inWorldSpace()
     }
 
-    static ofCamera(camera: MutableCamera, inverse: boolean = true): Dragger {
-        return new Dragger(fromPosition => new CameraRotationDragging(inverse, camera.pose, camera, fromPosition))
+    static ofCamera(camera: MutableCamera): Dragger {
+        return new Dragger(fromPosition => new CameraRotationDragging(camera.pose, camera, fromPosition))
     }
 
-    static of(pose: MutablePose, camera: MutableCamera, inverse: boolean = false): Dragger {
-        return new Dragger(fromPosition => new CameraRotationDragging(inverse, pose, camera, fromPosition))
-    }
-
-    to(x: number, y: number): Matrix {
-        return this.rotator.to(x, y)
+    static of(pose: MutablePose, camera: MutableCamera): Dragger {
+        return new Dragger(fromPosition => new CameraRotationDragging(pose, camera, fromPosition))
     }
 
 }
@@ -132,7 +133,7 @@ export class CameraSlidingDragging extends PoseDragging {
     private slider: CameraTranslator
     
     private constructor(readonly camera: MutableCamera, readonly fromPosition: gear.loops.PointerPosition) {
-        super(camera.pose, camera, fromPosition, toPosition => this.slider.to(...toPosition))
+        super(camera.pose, camera, fromPosition, true, toPosition => this.slider.to(...toPosition))
         this.slider = camera.translateFrom(...fromPosition)
     }
 
@@ -147,7 +148,7 @@ export class ScaleDragging extends PoseDragging {
     private power: number
     
     private constructor(sensitivity: number, readonly pose: MutablePose, readonly camera: MutableCamera, readonly fromPosition: gear.loops.PointerPosition) {
-        super(pose, camera, fromPosition, toPosition => Matrix.scaling(2 ** (this.power * (this.fromPosition[1] - toPosition[1]))))
+        super(pose, camera, fromPosition, true, toPosition => Matrix.scaling(2 ** (this.power * (this.fromPosition[1] - toPosition[1]))))
         this.power = sensitivity / camera.raster.height
     }
 
