@@ -128,4 +128,4 @@ function lookUp(map, position, defaultIndex) {
     }
     return subMap.index;
 }
-//# sourceMappingURL=gltf.gen.js.map
+//# sourceMappingURL=utils.js.map

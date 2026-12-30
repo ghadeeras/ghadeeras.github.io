@@ -138,7 +138,7 @@ class Toy {
             [1 - (1 + contourValue) / (1 - contourValue), 1, 0, 1];
     }
     saveModel() {
-        const model = gltf.createModel("ScalarField", this.scalarFieldInstance.vertices);
+        const model = gltf.utils.createModel("ScalarField", this.scalarFieldInstance.vertices);
         const canvas = document.getElementById("canvas-gl");
         gear.save(URL.createObjectURL(new Blob([JSON.stringify(model.model)])), 'text/json', 'ScalarField.gltf');
         gear.save(URL.createObjectURL(new Blob([model.binary])), 'application/gltf-buffer', 'ScalarField.bin');

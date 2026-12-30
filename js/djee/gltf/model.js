@@ -4,7 +4,7 @@ import { StaticCamera, StaticLens, StaticRaster } from "../camera.js";
 import { MutablePose, StaticPose } from "../pose.js";
 import { Direction, Matrix, Position } from "../space.js";
 import * as utils from '../utils.js';
-import * as gltf from './gltf.js';
+import * as gltf from './schema.js';
 export class Model {
     constructor(model, buffers, images) {
         this.buffers = buffers;
@@ -272,4 +272,4 @@ function matrixOf(node) {
         matrix;
     return { modelMatrix: matrix, targetDistance: 1 };
 }
-//# sourceMappingURL=gltf.graph.js.map
+//# sourceMappingURL=model.js.map

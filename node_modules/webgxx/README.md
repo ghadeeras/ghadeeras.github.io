@@ -3,7 +3,7 @@
 
 ![ci-build](https://github.com/ghadeeras/webgxx/workflows/ci-build/badge.svg)
 
-This is an attempt to **partially** implement a **subset** of the WebGPU specification on top og WebGL2 😅
+This is an attempt to **partially** implement a **subset** of the WebGPU specification on top of WebGL2 😅
 
 ## ⚠️ Important ⚠️ 
 * This package is not a drop-in replacement of WebGPU that can be used seamlessly as a fall-back option. You still need to address a few things as will be explained later.

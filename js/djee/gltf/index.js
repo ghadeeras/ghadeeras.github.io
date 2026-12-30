@@ -1,5 +1,5 @@
-export * as gltf from "./gltf.js";
-export * from "./gltf.renderer.js";
-export * from "./gltf.gen.js";
-export * as graph from "./gltf.graph.js";
+export * as schema from "./schema.js";
+export * as compiler from "./compiler.js";
+export * as utils from "./utils.js";
+export * as model from "./model.js";
 //# sourceMappingURL=index.js.map

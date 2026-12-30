@@ -2,9 +2,7 @@ import { mat4, vec3, vec4 } from "aether";
 import { error } from "gear";
 import * as gpu from "lumen";
 import { glWebGPU } from "webgxx";
-import { gltfMaterialsStruct } from "../djee/gltf.gpu.js";
-import { GLTFRenderer } from "../djee/gltf/gltf.renderer.js";
-import { gltf, gltf_gpu, Matrix, MutableCamera, MutablePose } from "../djee/index.js";
+import { gltf, Matrix, MutableCamera, MutablePose } from "../djee/index.js";
 import { Effects, time } from "../djee/time.js";
 import { Scene, View, ViewFactory } from "./view.js";
 
@@ -27,7 +25,7 @@ const uniformsStruct = gpu.struct({
     }),
     projectionMat: gpu.mat4x4,
     lightPos: gpu.f32.x4,
-    material: gltfMaterialsStruct,
+    material: gltf.compiler.materialsStruct,
 })
 
 type UniformGroupLayout = ReturnType<typeof uniformsGroupLayout>
@@ -63,12 +61,11 @@ export class GPUView implements View {
 
     private depthState: GPUDepthStencilState
 
-    private rendererFactory: gltf_gpu.GPURendererFactory
-    private renderer: GLTFRenderer<any, any, any, any, any, any, any> | null = null
+    private _gltfCompiler: gltf.compiler.Compiler
 
     private _modelPose = new MutablePose({ modelMatrix: new Matrix(mat4.identity()), targetDistance: 1 })
     private _lightPose = new MutablePose({ modelMatrix: new Matrix(mat4.identity()), targetDistance: 1 })
-    private _camera: MutableCamera = gltf.graph.defaultCamera().toMutable()
+    private _camera: MutableCamera = gltf.model.defaultCamera().toMutable()
     private _modelView = time
         .array([this._camera.pose.varMatrix, this.modelPose.varMatrix])
         .derive(([cameraMat, modelMat]) => {
@@ -125,16 +122,17 @@ export class GPUView implements View {
             clock: this.clock
         });
 
-        this.rendererFactory = new gltf_gpu.GPURendererFactory(
+        this._gltfCompiler = new gltf.compiler.Compiler(
             this.device,
             1, 
             2,
             { POSITION: 0, NORMAL: 1, TANGENT:2, TEXCOORD_BASE_COLOR: 3, TEXCOORD_METALLIC_ROUGHNESS: 4, TEXCOORD_TEXCOORD_EMISSIVE: 5, TEXCOORD_TEXCOORD_OCCLUSION: 6, TEXCOORD_TEXCOORD_NORMAL: 7 },
-            (layouts, primitiveState) => this.primitivePipeline(layouts, primitiveState)
+            (layouts, primitiveState) => this.primitivePipelineDescriptor(layouts, primitiveState),
+            encoder => encoder.setBindGroup(0, this.uniformsGroup.wrapped)
         )
 
         this.pipelineLayout = this.device.wrapped.createPipelineLayout({
-            bindGroupLayouts: [this.uniformsGroupLayout.wrapped, this.rendererFactory.matricesGroupLayout, this.rendererFactory.materialsGroupLayout],
+            bindGroupLayouts: [this.uniformsGroupLayout.wrapped, this.gltfCompiler.matricesGroupLayout, this.gltfCompiler.materialsGroupLayout],
         });
 
         this.skyPipelineLayout = skyPipelineLayout(device, this.uniformsGroupLayout)
@@ -187,21 +185,12 @@ export class GPUView implements View {
         return this._lightPose
     }
 
-    async loadModel(modelUri: string): Promise<gltf.graph.Model> {
-        const model = await gltf.graph.Model.create(modelUri);
-        if (this.renderer !== null) {
-            this.renderer.destroy();
-            this.renderer = null;
-        }
-        this.renderer = await this.rendererFactory.newInstance(model);
-        this.camera.copyFrom(model.scene.cameras[0])
-        this.modelPose.varMatrix.futureValue = new Matrix(mat4.identity())
-        this.lightPose.varMatrix.futureValue = model.scene.cameras[0].pose.modelMatrix.withoutTranslation
-        return model
+    get gltfCompiler() {
+        return this._gltfCompiler
     }
 
-    private primitivePipeline(vertexLayouts: GPUVertexBufferLayout[], primitiveState: GPUPrimitiveState): GPURenderPipeline {
-        return this.device.wrapped.createRenderPipeline({
+    private primitivePipelineDescriptor(vertexLayouts: GPUVertexBufferLayout[], primitiveState: GPUPrimitiveState): GPURenderPipelineDescriptor {
+        return {
             layout: this.pipelineLayout,
             vertex: {
                 module: this.vertexShader.wrapped,
@@ -214,7 +203,7 @@ export class GPUView implements View {
             multisample: {
                 count: this.gpuCanvas.sampleCount
             },
-        });
+        };
     }
 
     resize() {
@@ -223,7 +212,7 @@ export class GPUView implements View {
         this.camera.raster.varSize.futureValue = [this.canvas.width, this.canvas.height]
     }
 
-    draw(scenes: Scene[] = [{}]) {
+    draw(model: gltf.compiler.CompiledModel, scenes: Scene[] = [{}]) {
         for (let i = 0; i < scenes.length; i++) {
             const scene = scenes[i]
             const viewport = scene.viewport ?? [0, 0, this.canvas.width, this.canvas.height]
@@ -248,11 +237,9 @@ export class GPUView implements View {
                     colorAttachments: [attachments.noClearColorAttachment],
                     depthStencilAttachment: attachments.depthAttachment
                 }, pass => {
-                    if (this.renderer !== null) {
-                        pass.setBindGroup(0, this.uniformsGroup.wrapped)
-                        pass.setViewport(...viewport, 0, 1)
-                        this.renderer.render(pass)
-                    }
+                    pass.setBindGroup(0, this.uniformsGroup.wrapped)
+                    pass.setViewport(...viewport, 0, 1)
+                    model.render(pass)
                 })
             })
         }

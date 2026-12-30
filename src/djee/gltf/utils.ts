@@ -1,6 +1,6 @@
 import type { Vec3 } from "aether"
 import { vec3 } from "aether"
-import * as gltf from "./gltf.js"
+import * as gltf from "./schema.js"
 
 type VerticesMap = {
     [component: number]: VerticesMap | undefined

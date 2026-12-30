@@ -2,16 +2,15 @@ import type { Vec4 } from "aether"
 import * as gear from "gear"
 import { Device } from "lumen"
 import * as dgee from '../djee/index.js'
+import { gltf } from "../djee/index.js"
 import * as gpuView from "./view.gpu.js"
 import * as gpuWiresView from "./view.wires.gpu.js"
 
 export interface View {
 
-    loadModel(modelUri: string): Promise<dgee.gltf.graph.Model>
-
     resize(): void
     
-    draw(scenes?: Scene[]): void
+    draw(model: gltf.compiler.CompiledModel, scenes?: Scene[]): void
 
     readonly camera: dgee.MutableCamera
 
@@ -22,6 +21,8 @@ export interface View {
     readonly canvas: HTMLCanvasElement
 
     readonly device: Device
+
+    readonly gltfCompiler: gltf.compiler.Compiler
 
     set modelColor(color: Vec4)
 

@@ -219,7 +219,7 @@ class Toy implements gear.loops.LoopLogic<ToyDescriptor> {
     }
 
     exportModel() {
-        const model = gltf.createModel("Model", this.stone.vertices)
+        const model = gltf.utils.createModel("Model", this.stone.vertices)
 
         gear.save(URL.createObjectURL(new Blob([JSON.stringify(model.model)])), 'text/json', `Model.gltf`)
         gear.save(URL.createObjectURL(new Blob([model.binary])), 'application/gltf-buffer', `Model.bin`)

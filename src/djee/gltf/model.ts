@@ -5,7 +5,7 @@ import { StaticCamera, StaticLens, StaticRaster } from "../camera.js"
 import { MutablePose, PoseDescriptor, PoseMatrix, StaticPose } from "../pose.js"
 import { Direction, Matrix, Position } from "../space.js"
 import * as utils from '../utils.js'
-import * as gltf from './gltf.js'
+import * as gltf from './schema.js'
 
 export class Model {
 

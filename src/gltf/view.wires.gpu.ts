@@ -2,6 +2,7 @@ import * as gpu from "lumen";
 import { NormalsFilter } from "./filter.gpu.js";
 import { NormalsRenderer } from "./normals.gpu.js";
 import { View, ViewFactory } from "./view.js";
+import { gltf } from "../djee/index.js"
 
 export class GPUView implements View {
 
@@ -10,9 +11,9 @@ export class GPUView implements View {
         private normalsFilter: NormalsFilter,
         private gpuCanvas: gpu.Canvas,
     ) {}
-
-    async loadModel(modelUri: string) {
-        return this.normalsRenderer.loadModel(modelUri)
+    
+    get gltfCompiler() {
+        return this.normalsRenderer.gltfCompiler
     }
 
     get canvas() {
@@ -58,9 +59,9 @@ export class GPUView implements View {
         this.normalsFilter.resize(width, height)
     }
 
-    draw() {
+    draw(model: gltf.compiler.CompiledModel) {
         this.gpuCanvas.device.enqueueCommands("Draw", encoder => {
-            this.normalsRenderer.render(encoder, this.normalsFilter.attachment())
+            this.normalsRenderer.render(model, encoder, this.normalsFilter.attachment())
             this.normalsFilter.render(encoder, this.gpuCanvas.attachment({r: 0, g: 0, b: 0, a: 0}))    
         })
     }

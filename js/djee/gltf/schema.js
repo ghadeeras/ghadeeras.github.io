@@ -60,4 +60,4 @@ export function enrichBufferViews(model) {
         }
     }
 }
-//# sourceMappingURL=gltf.js.map
+//# sourceMappingURL=schema.js.map

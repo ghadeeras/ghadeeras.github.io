@@ -240,7 +240,7 @@ class Toy implements gear.loops.LoopLogic<ToyDescriptor> {
     }
 
     saveModel() {
-        const model = gltf.createModel("ScalarField", this.scalarFieldInstance.vertices)
+        const model = gltf.utils.createModel("ScalarField", this.scalarFieldInstance.vertices)
         const canvas = document.getElementById("canvas-gl") as HTMLCanvasElement
 
         gear.save(URL.createObjectURL(new Blob([JSON.stringify(model.model)])), 'text/json', 'ScalarField.gltf')

@@ -1,7 +1,7 @@
 import * as aether from "aether";
 import * as gear from "gear";
 import { xrCompatible } from "webgxx";
-import { Matrix, StaticCamera } from "../djee/index.js";
+import { gltf, Matrix, StaticCamera } from "../djee/index.js";
 import * as dragging from "../utils/dragging.js";
 import { Palette2D } from "../utils/palette.js";
 import * as xr from "../utils/xr.js";
@@ -40,10 +40,9 @@ class GLTFToy {
         this.lightPositionDragging = CameraRotationDragging.of(this.view.lightPose, this.view.camera);
         this.roughnessFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "roughnessFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging);
         this.metallicFactorDragging = gear.loops.draggingTarget(mapped(gear.property(this.view, "metallicFactor"), ([_, y]) => (y + 1) / 2), dragging.positionDragging);
-        this._modelCenteringMatrix = Matrix.identity();
-        this._cameras = [];
         this._modelIndex = 0;
         this._cameraIndex = 0;
+        this._model = null;
         this.xrSession = null;
         this.xrMatrix = Matrix.from([
             1, 0, 0.0, 0,
@@ -105,8 +104,8 @@ class GLTFToy {
     outputWiring() {
         return {
             onRender: () => {
-                if (this.xrSession === null) {
-                    this.view.draw();
+                if (this.xrSession === null && this._model !== null) {
+                    this.view.draw(this._model);
                 }
             },
             canvases: {
@@ -125,12 +124,10 @@ class GLTFToy {
         this.modelNameElement.innerText = name;
         this.modelSelectorElement.value = name;
         this.statusElement.innerText = "Loading Model ...";
-        this.view.loadModel(uri)
+        this.loadModel(uri)
             .then(model => {
             this.statusElement.innerText = "Rendering Model ...";
             this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`;
-            this._modelCenteringMatrix = model.scene.centeringMatrix;
-            this._cameras = model.scene.cameras;
             this._cameraIndex = 0;
         })
             .catch(reason => {
@@ -142,9 +139,25 @@ class GLTFToy {
         return this._cameraIndex;
     }
     set cameraIndex(i) {
-        this._cameraIndex = (i + this._cameras.length) % this._cameras.length;
-        this.view.camera.copyFrom(this._cameras[this._cameraIndex]);
-        this.cameraElement.innerText = `${this._cameraIndex + 1} / ${this._cameras.length}`;
+        if (this._model === null) {
+            return;
+        }
+        const cameras = this._model.model.scene.cameras;
+        this._cameraIndex = (i + cameras.length) % cameras.length;
+        this.view.camera.copyFrom(cameras[this._cameraIndex]);
+        this.cameraElement.innerText = `${this._cameraIndex + 1} / ${cameras.length}`;
+    }
+    async loadModel(modelUri) {
+        const model = await gltf.model.Model.create(modelUri);
+        if (this._model !== null) {
+            this._model.destroy();
+            this._model = null;
+        }
+        this._model = await this.view.gltfCompiler.compile(model);
+        this.view.camera.copyFrom(model.scene.cameras[0]);
+        this.view.modelPose.varMatrix.futureValue = Matrix.identity();
+        this.view.lightPose.varMatrix.futureValue = model.scene.cameras[0].pose.modelMatrix.withoutTranslation;
+        return model;
     }
     async toggleXR(controller) {
         if (this.xrSwitch !== null) {
@@ -197,6 +210,10 @@ class GLTFToy {
         });
     }
     xrRender(frames) {
+        if (this._model === null) {
+            return;
+        }
+        const modelCenteringMatrix = this._model.model.scene.centeringMatrix;
         const scenes = frames.map(frame => {
             const camera = StaticCamera.create(Matrix.from(frame.view.transform.inverse.matrix), this.xrMatrix.mul(Matrix.from(frame.view.projectionMatrix)), frame.viewport);
             const matrices = [...frame.wrapped.session.inputSources]
@@ -206,7 +223,7 @@ class GLTFToy {
                 ? Matrix.from(p.transform.matrix)
                 : Matrix.translation(0, 0, i === 0 ? -2 : 100));
             const modelMat = matrices[0] !== undefined
-                ? matrices[0].mul(Matrix.scaling(0.125)).mul(this._modelCenteringMatrix)
+                ? matrices[0].mul(Matrix.scaling(0.125)).mul(modelCenteringMatrix)
                 : Matrix.translation(0, 0, -2);
             const lightMat = matrices[1] !== undefined
                 ? camera.view.mul(matrices[1])
@@ -217,7 +234,7 @@ class GLTFToy {
                 viewport: [frame.viewport.x, frame.viewport.y, frame.viewport.width, frame.viewport.height]
             };
         });
-        this.view.draw(scenes);
+        this.view.draw(this._model, scenes);
     }
     snapshot(controller) {
         return {
