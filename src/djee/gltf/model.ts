@@ -5,7 +5,8 @@ import { StaticCamera, StaticLens, StaticRaster } from "../camera.js"
 import { MutablePose, PoseDescriptor, PoseMatrix, StaticPose } from "../pose.js"
 import { Direction, Matrix, Position } from "../space.js"
 import * as utils from '../utils.js'
-import * as gltf from './schema.js'
+import { fetchModel } from "./imp.exp.js"
+import * as scm from './schema.js'
 
 export class Model {
 
@@ -21,8 +22,8 @@ export class Model {
     readonly textures: Texture[]
     readonly images: TextureImage[]
 
-    constructor(model: gltf.Model, readonly buffers: ArrayBuffer[], images: ImageBitmap[]) {
-        gltf.enrichBufferViews(model)
+    constructor(model: scm.Model, readonly buffers: ArrayBuffer[], images: ImageBitmap[]) {
+        enrichBufferViews(model)
 
         this.bufferViews = model.bufferViews.map((bufferView, i) => new BufferView(bufferView, i, buffers, model.accessors))
         this.accessors = model.accessors.map((accessor, i) => new Accessor(accessor, i, this.bufferViews))
@@ -58,8 +59,8 @@ export class Model {
         this.scene = this.scenes[model.scene ?? 0]
     }
 
-    static async create(modelUri: string) {
-        const { model, buffers, images } = await gltf.fetchModel(modelUri)
+    static async fetch(modelUri: string) {
+        const { model, buffers, images } = await fetchModel(modelUri)
         return new Model(model, buffers, images)
     }
 
@@ -85,7 +86,7 @@ export class Scene extends IdentifiableObject {
     readonly cameras: StaticCamera[]
     readonly centeringMatrix: Matrix
 
-    constructor(scene: gltf.Scene, i: number, nodes: Node[]) {
+    constructor(scene: scm.Scene, i: number, nodes: Node[]) {
         super(`scene#${i}`)
         for (const node of scene.nodes) {
             this.nodes.push(nodes[node])
@@ -109,7 +110,7 @@ export class Node extends IdentifiableObject {
     readonly isIdentityMatrix: boolean
     readonly range: aetherX.Range3D
 
-    constructor(node: gltf.Node, i: number, meshes: Mesh[], cameras: StaticCamera[], nodes: utils.Supplier<Node>[]) {
+    constructor(node: scm.Node, i: number, meshes: Mesh[], cameras: StaticCamera[], nodes: utils.Supplier<Node>[]) {
         super(`node#${i}`)
         this.pose = new MutablePose(matrixOf(node))
         this.isIdentityMatrix = isIdentity(this.pose.varMatrix.value.mat4)
@@ -129,7 +130,7 @@ export class Texture extends IdentifiableObject {
     readonly sampler: Sampler
     readonly source: TextureImage
 
-    constructor(texture: gltf.Texture, i: number, samplers: Sampler[], images: TextureImage[]) {
+    constructor(texture: scm.Texture, i: number, samplers: Sampler[], images: TextureImage[]) {
         super(`texture#${i}`)
         this.sampler = samplers[texture.sampler ?? samplers.length - 1]
         this.source = images[texture.source]
@@ -144,7 +145,7 @@ export class Sampler extends IdentifiableObject {
     readonly wrapS: number
     readonly wrapT: number
 
-    constructor(sampler: gltf.Sampler, i: number) {
+    constructor(sampler: scm.Sampler, i: number) {
         super(`sampler#${i}`)
         this.magFilter = sampler.magFilter ?? WebGL2RenderingContext.LINEAR
         this.minFilter = sampler.minFilter ?? WebGL2RenderingContext.LINEAR
@@ -164,7 +165,7 @@ export class Mesh extends IdentifiableObject {
     readonly primitives: Primitive[]
     readonly range: aetherX.Range3D
 
-    constructor(mesh: gltf.Mesh, i: number, accessors: Accessor[], materials: Material[]) {
+    constructor(mesh: scm.Mesh, i: number, accessors: Accessor[], materials: Material[]) {
         super(`mesh#${i}`)
         this.primitives = mesh.primitives.map((primitive, p) => new Primitive(primitive, i, p, accessors, materials))
         this.range = aetherX.union(this.primitives.map(p => p.range))
@@ -174,7 +175,7 @@ export class Mesh extends IdentifiableObject {
 
 export class Primitive extends IdentifiableObject {
 
-    readonly mode: gltf.PrimitiveMode
+    readonly mode: scm.PrimitiveMode
     readonly indices: Accessor | null
     readonly count: number;
     readonly attributes: {
@@ -183,7 +184,7 @@ export class Primitive extends IdentifiableObject {
     readonly material: Material
     readonly range: aetherX.Range3D
 
-    constructor(primitive: gltf.MeshPrimitive, readonly meshIndex: number, readonly index: number, accessors: Accessor[], materials: Material[]) {
+    constructor(primitive: scm.MeshPrimitive, readonly meshIndex: number, readonly index: number, accessors: Accessor[], materials: Material[]) {
         super(`primitive#${meshIndex}_${index}`)
         this.mode = primitive.mode ?? WebGL2RenderingContext.TRIANGLES
         this.indices = primitive.indices !== undefined ? accessors[primitive.indices] : null
@@ -207,13 +208,13 @@ export class Accessor extends IdentifiableObject {
 
     readonly bufferView: BufferView
     readonly byteOffset: number
-    readonly componentType: gltf.ScalarType
+    readonly componentType: scm.ScalarType
     readonly normalized: boolean
     readonly count: number
-    readonly type: gltf.ElementType
+    readonly type: scm.ElementType
     readonly range: aetherX.Range3D
 
-    constructor(accessor: gltf.Accessor, i: number, bufferViews: BufferView[]) {
+    constructor(accessor: scm.Accessor, i: number, bufferViews: BufferView[]) {
         super(`accessor#${i}`)
         this.bufferView = bufferViews[accessor.bufferView ?? utils.failure<number>("Using zero buffers not supported yet!")]
         this.byteOffset = accessor.byteOffset ?? 0
@@ -238,7 +239,7 @@ export class BufferView extends IdentifiableObject {
     readonly index: boolean
     readonly interleaved: boolean
 
-    constructor(bufferView: gltf.BufferView, i: number, buffers: ArrayBuffer[], accessors: gltf.Accessor[]) {
+    constructor(bufferView: scm.BufferView, i: number, buffers: ArrayBuffer[], accessors: scm.Accessor[]) {
         super(`bufferView#${i}`)
         const references = accessors.filter(accessor => accessor.bufferView === i)
         const offsets = references.map(r => r.byteOffset ?? 0)
@@ -272,7 +273,7 @@ export class Material extends IdentifiableObject {
     readonly alphaCutoff: number
     readonly doubleSided: boolean
 
-    constructor(material: gltf.Material, readonly index: number, textures: Texture[]) {
+    constructor(material: scm.Material, readonly index: number, textures: Texture[]) {
         super(`material${index}`)
         const pbr = material.pbrMetallicRoughness ?? {}
         this.baseColorFactor = pbr.baseColorFactor ?? vec4.fromScalar(1)
@@ -306,7 +307,7 @@ function centeringMatrix(range: aetherX.Range3D) {
 }
 
 function newCamera(
-    camera: gltf.Camera, 
+    camera: scm.Camera, 
     pose: PoseDescriptor | PoseMatrix = {
         position: Position.of(2, 2, 2),
         target: Position.of(0, 0, 0),
@@ -347,11 +348,11 @@ export function defaultCamera(range: aetherX.Range3D = [[-1, -1, -1], [1, 1, 1]]
     })
 }
 
-function sizeOf(accessor: gltf.Accessor): number {
+function sizeOf(accessor: scm.Accessor): number {
     return elementSize(accessor.type) * componentSize(accessor.componentType)
 }
 
-function elementSize(type: gltf.ElementType): number {
+function elementSize(type: scm.ElementType): number {
     switch (type) {
         case "SCALAR": return 1
         case "VEC2": return 2
@@ -364,7 +365,7 @@ function elementSize(type: gltf.ElementType): number {
     }
 }
 
-function componentSize(componentType: gltf.ScalarType): number {
+function componentSize(componentType: scm.ScalarType): number {
     switch (componentType) {
         case WebGL2RenderingContext.BYTE: 
         case WebGL2RenderingContext.UNSIGNED_BYTE: return 1 
@@ -395,7 +396,7 @@ function collectNodeCameras(node: Node, parentMatrix: Matrix, cameras: StaticCam
     }
 }
 
-function matrixOf(node: gltf.Node): PoseMatrix {
+function matrixOf(node: scm.Node): PoseMatrix {
     let matrix = node.matrix !== undefined ?
         Matrix.from(node.matrix) :
         Matrix.identity()
@@ -409,4 +410,22 @@ function matrixOf(node: gltf.Node): PoseMatrix {
         matrix.mul(Matrix.scaling(...node.scale)) :
         matrix
     return { modelMatrix: matrix, targetDistance: 1 }
+}
+
+function enrichBufferViews(model: scm.Model) {
+    for (const mesh of model.meshes) {
+        for (const primitive of mesh.primitives) {
+            if (primitive.indices !== undefined) {
+                const accessor = model.accessors[primitive.indices]
+                if (accessor.bufferView === undefined) {
+                    continue
+                }
+                const bufferView = model.bufferViews[accessor.bufferView]
+                bufferView.target = WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER
+                if (bufferView.byteStride === undefined && accessor.componentType == WebGL2RenderingContext.UNSIGNED_BYTE) {
+                    bufferView.byteStride = 1
+                }
+            }
+        }
+    }
 }

@@ -1,5 +1,4 @@
 import type { Quat, Vec3, Vec4 } from "aether"
-import { failure } from "../utils.js"
 
 export type Model = {
 
@@ -59,7 +58,7 @@ export type Node = {
 
 export type BufferRef = {
 
-    uri:string
+    uri?: string
 
     byteLength: number
 
@@ -206,68 +205,3 @@ export type ScalarType = WebGL2RenderingContext[
 ]
 
 export type ElementType = "SCALAR" | "VEC2" | "VEC3" | "VEC4" | "MAT2" | "MAT3" | "MAT4"
-
-export async function fetchModel(modelUri: string) {
-    const response = await fetch(modelUri, { mode: "cors" })
-    const model = await response.json() as Model
-    const buffers = await fetchBuffers(model.buffers, modelUri)
-    const images = await fetchImages(model, model.bufferViews, buffers, modelUri)
-    return { model, buffers, images }
-}
-
-async function fetchBuffers(bufferRefs: BufferRef[], baseUri: string): Promise<ArrayBuffer[]> {
-    const buffers: ArrayBuffer[] = new Array<ArrayBuffer>(bufferRefs.length)
-    for (let i = 0; i < buffers.length; i++) {
-        buffers[i] = await fetchBuffer(bufferRefs[i], baseUri)
-    }
-    return buffers
-}
-
-async function fetchBuffer(bufferRef: BufferRef, baseUri: string): Promise<ArrayBuffer> {
-    const url = new URL(bufferRef.uri, baseUri)
-    const response = await fetch(url.href)
-    const arrayBuffer = await response.arrayBuffer()
-    return arrayBuffer.byteLength == bufferRef.byteLength ? 
-        arrayBuffer : 
-        failure(`Buffer at '${bufferRef.uri}' does not have expected length of ${bufferRef.byteLength} bytes!`)
-}
-
-async function fetchImages(model: Model, bufferViews: BufferView[], buffers: ArrayBuffer[], modelUri: string): Promise<ImageBitmap[]> {
-    const images = model.images ?? []
-    return Promise.all(images.map(i => fetchImageBitmap(i, bufferViews, buffers, modelUri)))
-}
-
-async function fetchImageBitmap(image: Image, bufferViews: BufferView[], buffers: ArrayBuffer[], baseUri: string): Promise<ImageBitmap> {
-    try {
-        if ("uri" in image) {
-            const response = await fetch(new URL(image.uri, baseUri))
-            return await createImageBitmap(await response.blob())
-        } else {
-            const view = bufferViews[image.bufferView]
-            const buffer = buffers[view.buffer]
-            const blob = new Blob([buffer], { type: image.mimeType })
-            return await createImageBitmap(blob)
-        }
-    } catch (e) {
-        console.error(e, image)
-        throw e
-    }
-}
-
-export function enrichBufferViews(model: Model) {
-    for (const mesh of model.meshes) {
-        for (const primitive of mesh.primitives) {
-            if (primitive.indices !== undefined) {
-                const accessor = model.accessors[primitive.indices]
-                if (accessor.bufferView === undefined) {
-                    continue
-                }
-                const bufferView = model.bufferViews[accessor.bufferView]
-                bufferView.target = WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER
-                if (bufferView.byteStride === undefined && accessor.componentType == WebGL2RenderingContext.UNSIGNED_BYTE) {
-                    bufferView.byteStride = 1
-                }
-            }
-        }
-    }
-}

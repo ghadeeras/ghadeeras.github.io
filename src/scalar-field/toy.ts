@@ -240,12 +240,9 @@ class Toy implements gear.loops.LoopLogic<ToyDescriptor> {
     }
 
     saveModel() {
-        const model = gltf.utils.createModel("ScalarField", this.scalarFieldInstance.vertices)
-        const canvas = document.getElementById("canvas-gl") as HTMLCanvasElement
+        const model = gltf.io.createGlb("ScalarField", this.scalarFieldInstance.vertices)
 
-        gear.save(URL.createObjectURL(new Blob([JSON.stringify(model.model)])), 'text/json', 'ScalarField.gltf')
-        gear.save(URL.createObjectURL(new Blob([model.binary])), 'application/gltf-buffer', 'ScalarField.bin')
-        gear.save(canvas.toDataURL("image/png"), 'image/png', 'ScalarField.png')
+        gear.save(URL.createObjectURL(new Blob([model])), 'model/gltf-binary', 'ScalarField.glb')
     }
 
     toLightPosition(pos: gear.loops.PointerPosition): Vec4 {

@@ -14,9 +14,9 @@ type ModelIndexEntry = {
     screenshot: string,
     variants: {
       glTF: string,
-      "glTF-Binary": string,
-      "glTF-Draco": string,
-      "glTF-Embedded": string
+      "glTF-Binary"?: string,
+      "glTF-Draco"?: string,
+      "glTF-Embedded"?: string
     }
 }
 
@@ -90,6 +90,10 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
                     physicalKeys: [["KeyK"]],
                     virtualKeys: "#control-k",
                 },
+                load: {
+                    physicalKeys: [["KeyL"]],
+                    virtualKeys: "#control-l",
+                },
                 nextModel: {
                     physicalKeys: [["ArrowLeft"]],
                     virtualKeys: "#control-left",
@@ -147,7 +151,9 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
 
     private xrSession: xr.XRealitySession | null = null
 
-    private constructor(private models: [string, string][], private view: View, private xrSwitch: xr.XRSwitch | null) {
+    private glbFileSelector = gear.FileSelector.create().disallowMultipleFiles().ofType("model/gltf-binary")
+
+    private constructor(private models: [string, string, string][], private view: View, private xrSwitch: xr.XRSwitch | null) {
         const modelIndex = Math.abs(models.findIndex(([n, _]) => n === "DamagedHelmet"));
         models.forEach(([modelName, _], i) => {
             const option = new Option(modelName, modelName, i === modelIndex, i === modelIndex);
@@ -166,17 +172,19 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
         if (xrSwitch && xrCompatible(this.view.device.wrapped)) {
             gear.required(document.getElementById("xr")).style.removeProperty("visibility")
         }
+        this.view.canvas.addEventListener("dragover", e => e.preventDefault())
+        this.view.canvas.addEventListener("drop", e => this.importDraggedFile(e))
     }
 
     static async loop(wires: boolean): Promise<gear.loops.Loop> {
         const modelIndexResponse = await fetch("https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/model-index.json")
-        const models: [string, string][] = (await modelIndexResponse.json() as ModelIndexEntry[])
-            .map(entry => [entry.name, `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/${entry.name}/glTF/${entry.variants.glTF}`])
+        const models: [string, string, string][] = (await modelIndexResponse.json() as ModelIndexEntry[])
+            .map(entry => gltfSampleUrls(entry))
         models.unshift(
-            ["ScalarFieldIn", new URL("/models/ScalarFieldIn.gltf", window.location.href).href],
-            ["ScalarField", new URL("/models/ScalarField.gltf", window.location.href).href],
-            ["ScalarFieldOut", new URL("/models/ScalarFieldOut.gltf", window.location.href).href],
-            ["SculptTorso", new URL("/models/SculptTorso.gltf", window.location.href).href],
+            localUrls("ScalarFieldIn"),
+            localUrls("ScalarField"),
+            localUrls("ScalarFieldOut"),
+            localUrls("SculptTorso"),
         )
 
         const viewFactory = await newViewFactory("canvas", wires)
@@ -205,6 +213,7 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
                 nextCamera: { onPressed: () => this.cameraIndex++ }, 
                 previousCamera: { onPressed: () => this.cameraIndex-- },
                 xr: { onReleased: () => this.toggleXR(controller) },
+                load: { onReleased: () => this.importModelFromFile() }
             }
         }
     }
@@ -232,19 +241,26 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
 
     set modelIndex(i: number) {
         this._modelIndex = (i + this.models.length) % this.models.length
-        const [name, uri] = this.models[this._modelIndex]
-        this.modelNameElement.innerText = name
+        const [name, uri, fallbackUri] = this.models[this._modelIndex]
+        this.modelNameElement.innerText = name + (uri !== fallbackUri ? " (GLB)" : " (GLTF)")
         this.modelSelectorElement.value = name
         this.statusElement.innerText = "Loading Model ..."
-        this.loadModel(uri)
-            .then(model => {
+        const modelPromise = fallbackUri === uri ? this.loadModel(uri) : this.loadModel(uri)
+            .catch(reason => {
+                console.error(reason)
+                console.log("Falling from: " + uri)
+                console.log("... back to: " + fallbackUri)
+                this.modelNameElement.innerText = name + " (GLTF)"
+                return this.loadModel(fallbackUri)
+            })
+        modelPromise.then(model => {
                 this.statusElement.innerText = "Rendering Model ..."
                 this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`
                 this._cameraIndex = 0
             })
             .catch(reason => {
                 console.error(reason)
-                return this.statusElement.innerText = "Failed to load model!"
+                this.statusElement.innerText = "Failed to load model!"
             })
     }
     
@@ -262,8 +278,42 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
         this.cameraElement.innerText = `${this._cameraIndex + 1} / ${cameras.length}`
     }
     
-    async loadModel(modelUri: string): Promise<gltf.model.Model> {
-        const model = await gltf.model.Model.create(modelUri);
+    private importDraggedFile(e: DragEvent) {
+        if (e.dataTransfer) {
+            e.preventDefault()
+            const item = e.dataTransfer.items[0]
+            const file = item.kind === "file" ? item.getAsFile() : null
+            if (file !== null) {
+                this.importModel(URL.createObjectURL(file))
+            } else {
+                item.getAsString(url => this.importModel(url))   
+            }
+        }
+    }
+
+    private async importModelFromFile() {
+        const [file] = await this.glbFileSelector.select()
+        if (file !== undefined) {
+            this.importModel(URL.createObjectURL(file));
+        }
+    }
+
+    private importModel(uri: string) {
+        this.modelNameElement.innerText = "Imported"
+        this.statusElement.innerText = "Loading Model ..."
+        this.loadModel(uri)
+            .then(model => {
+                this.statusElement.innerText = "Rendering Model ..."
+                this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`
+            })
+            .catch(reason => {
+                console.error(reason)
+                this.statusElement.innerText = "Failed to load model!"
+            })
+    }
+    
+    private async loadModel(modelUri: string): Promise<gltf.model.Model> {
+        const model = await gltf.model.Model.fetch(modelUri);
         if (this._model !== null) {
             this._model.destroy();
             this._model = null;
@@ -396,6 +446,21 @@ class GLTFToy implements gear.loops.LoopLogic<ToyDescriptor> {
 
 }
 
+function localUrls(name: string): [string, string, string] {
+    const url = new URL(`/models/${name}.gltf`, window.location.href).href;
+    return [name, url, url];
+}
+
+function gltfSampleUrls(entry: ModelIndexEntry): [string, string, string] {
+    const fallbackUrl = `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/${entry.name}/glTF/${entry.variants.glTF}`;
+    const glbVariant = entry.variants["glTF-Binary"];
+    return [
+        entry.name,
+        glbVariant !== undefined ? `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/${entry.name}/glTF-Binary/${glbVariant}` : fallbackUrl,
+        fallbackUrl
+    ];
+}
+
 function mapped<A>(property: gear.Property<A>, mapper: gear.Mapper<gear.loops.PointerPosition, A>): gear.Property<gear.loops.PointerPosition> {
     const pos: [gear.loops.PointerPosition] = [[0, 0]]
     return {
@@ -416,4 +481,3 @@ function positionToColor(vec: gear.loops.PointerPosition): aether.Vec4 {
     const [red, green, blue] = palette.toColor(vec)
     return [...aether.vec3.scale([red, green, blue], 1 / Math.max(red, green, blue)), 1.0];
 }
-

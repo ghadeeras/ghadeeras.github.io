@@ -4,11 +4,11 @@ import { StaticCamera, StaticLens, StaticRaster } from "../camera.js";
 import { MutablePose, StaticPose } from "../pose.js";
 import { Direction, Matrix, Position } from "../space.js";
 import * as utils from '../utils.js';
-import * as gltf from './schema.js';
+import { fetchModel } from "./imp.exp.js";
 export class Model {
     constructor(model, buffers, images) {
         this.buffers = buffers;
-        gltf.enrichBufferViews(model);
+        enrichBufferViews(model);
         this.bufferViews = model.bufferViews.map((bufferView, i) => new BufferView(bufferView, i, buffers, model.accessors));
         this.accessors = model.accessors.map((accessor, i) => new Accessor(accessor, i, this.bufferViews));
         this.images = images.map(i => ({ image: i, linear: false }));
@@ -34,8 +34,8 @@ export class Model {
         this.scenes = model.scenes.map((scene, i) => new Scene(scene, i, this.nodes));
         this.scene = this.scenes[model.scene ?? 0];
     }
-    static async create(modelUri) {
-        const { model, buffers, images } = await gltf.fetchModel(modelUri);
+    static async fetch(modelUri) {
+        const { model, buffers, images } = await fetchModel(modelUri);
         return new Model(model, buffers, images);
     }
 }
@@ -271,5 +271,22 @@ function matrixOf(node) {
         matrix.mul(Matrix.scaling(...node.scale)) :
         matrix;
     return { modelMatrix: matrix, targetDistance: 1 };
+}
+function enrichBufferViews(model) {
+    for (const mesh of model.meshes) {
+        for (const primitive of mesh.primitives) {
+            if (primitive.indices !== undefined) {
+                const accessor = model.accessors[primitive.indices];
+                if (accessor.bufferView === undefined) {
+                    continue;
+                }
+                const bufferView = model.bufferViews[accessor.bufferView];
+                bufferView.target = WebGL2RenderingContext.ELEMENT_ARRAY_BUFFER;
+                if (bufferView.byteStride === undefined && accessor.componentType == WebGL2RenderingContext.UNSIGNED_BYTE) {
+                    bufferView.byteStride = 1;
+                }
+            }
+        }
+    }
 }
 //# sourceMappingURL=model.js.map

@@ -44,6 +44,7 @@ class GLTFToy {
         this._cameraIndex = 0;
         this._model = null;
         this.xrSession = null;
+        this.glbFileSelector = gear.FileSelector.create().disallowMultipleFiles().ofType("model/gltf-binary");
         this.xrMatrix = Matrix.from([
             1, 0, 0.0, 0,
             0, 1, 0.0, 0,
@@ -68,12 +69,14 @@ class GLTFToy {
         if (xrSwitch && xrCompatible(this.view.device.wrapped)) {
             gear.required(document.getElementById("xr")).style.removeProperty("visibility");
         }
+        this.view.canvas.addEventListener("dragover", e => e.preventDefault());
+        this.view.canvas.addEventListener("drop", e => this.importDraggedFile(e));
     }
     static async loop(wires) {
         const modelIndexResponse = await fetch("https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/model-index.json");
         const models = (await modelIndexResponse.json())
-            .map(entry => [entry.name, `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/${entry.name}/glTF/${entry.variants.glTF}`]);
-        models.unshift(["ScalarFieldIn", new URL("/models/ScalarFieldIn.gltf", window.location.href).href], ["ScalarField", new URL("/models/ScalarField.gltf", window.location.href).href], ["ScalarFieldOut", new URL("/models/ScalarFieldOut.gltf", window.location.href).href], ["SculptTorso", new URL("/models/SculptTorso.gltf", window.location.href).href]);
+            .map(entry => gltfSampleUrls(entry));
+        models.unshift(localUrls("ScalarFieldIn"), localUrls("ScalarField"), localUrls("ScalarFieldOut"), localUrls("SculptTorso"));
         const viewFactory = await newViewFactory("canvas", wires);
         const view = viewFactory();
         const xrSwitch = await xr.XRSwitch.create();
@@ -98,6 +101,7 @@ class GLTFToy {
                 nextCamera: { onPressed: () => this.cameraIndex++ },
                 previousCamera: { onPressed: () => this.cameraIndex-- },
                 xr: { onReleased: () => this.toggleXR(controller) },
+                load: { onReleased: () => this.importModelFromFile() }
             }
         };
     }
@@ -120,19 +124,26 @@ class GLTFToy {
     }
     set modelIndex(i) {
         this._modelIndex = (i + this.models.length) % this.models.length;
-        const [name, uri] = this.models[this._modelIndex];
-        this.modelNameElement.innerText = name;
+        const [name, uri, fallbackUri] = this.models[this._modelIndex];
+        this.modelNameElement.innerText = name + (uri !== fallbackUri ? " (GLB)" : " (GLTF)");
         this.modelSelectorElement.value = name;
         this.statusElement.innerText = "Loading Model ...";
-        this.loadModel(uri)
-            .then(model => {
+        const modelPromise = fallbackUri === uri ? this.loadModel(uri) : this.loadModel(uri)
+            .catch(reason => {
+            console.error(reason);
+            console.log("Falling from: " + uri);
+            console.log("... back to: " + fallbackUri);
+            this.modelNameElement.innerText = name + " (GLTF)";
+            return this.loadModel(fallbackUri);
+        });
+        modelPromise.then(model => {
             this.statusElement.innerText = "Rendering Model ...";
             this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`;
             this._cameraIndex = 0;
         })
             .catch(reason => {
             console.error(reason);
-            return this.statusElement.innerText = "Failed to load model!";
+            this.statusElement.innerText = "Failed to load model!";
         });
     }
     get cameraIndex() {
@@ -147,8 +158,40 @@ class GLTFToy {
         this.view.camera.copyFrom(cameras[this._cameraIndex]);
         this.cameraElement.innerText = `${this._cameraIndex + 1} / ${cameras.length}`;
     }
+    importDraggedFile(e) {
+        if (e.dataTransfer) {
+            e.preventDefault();
+            const item = e.dataTransfer.items[0];
+            const file = item.kind === "file" ? item.getAsFile() : null;
+            if (file !== null) {
+                this.importModel(URL.createObjectURL(file));
+            }
+            else {
+                item.getAsString(url => this.importModel(url));
+            }
+        }
+    }
+    async importModelFromFile() {
+        const [file] = await this.glbFileSelector.select();
+        if (file !== undefined) {
+            this.importModel(URL.createObjectURL(file));
+        }
+    }
+    importModel(uri) {
+        this.modelNameElement.innerText = "Imported";
+        this.statusElement.innerText = "Loading Model ...";
+        this.loadModel(uri)
+            .then(model => {
+            this.statusElement.innerText = "Rendering Model ...";
+            this.cameraElement.innerText = `1 / ${model.scene.cameras.length}`;
+        })
+            .catch(reason => {
+            console.error(reason);
+            this.statusElement.innerText = "Failed to load model!";
+        });
+    }
     async loadModel(modelUri) {
-        const model = await gltf.model.Model.create(modelUri);
+        const model = await gltf.model.Model.fetch(modelUri);
         if (this._model !== null) {
             this._model.destroy();
             this._model = null;
@@ -298,6 +341,10 @@ GLTFToy.descriptor = {
                 physicalKeys: [["KeyK"]],
                 virtualKeys: "#control-k",
             },
+            load: {
+                physicalKeys: [["KeyL"]],
+                virtualKeys: "#control-l",
+            },
             nextModel: {
                 physicalKeys: [["ArrowLeft"]],
                 virtualKeys: "#control-left",
@@ -334,6 +381,19 @@ GLTFToy.descriptor = {
         },
     },
 };
+function localUrls(name) {
+    const url = new URL(`/models/${name}.gltf`, window.location.href).href;
+    return [name, url, url];
+}
+function gltfSampleUrls(entry) {
+    const fallbackUrl = `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/${entry.name}/glTF/${entry.variants.glTF}`;
+    const glbVariant = entry.variants["glTF-Binary"];
+    return [
+        entry.name,
+        glbVariant !== undefined ? `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/${entry.name}/glTF-Binary/${glbVariant}` : fallbackUrl,
+        fallbackUrl
+    ];
+}
 function mapped(property, mapper) {
     const pos = [[0, 0]];
     return {

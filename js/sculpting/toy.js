@@ -112,9 +112,8 @@ class Toy {
         this.currentStone = this.stone;
     }
     exportModel() {
-        const model = gltf.utils.createModel("Model", this.stone.vertices);
-        gear.save(URL.createObjectURL(new Blob([JSON.stringify(model.model)])), 'text/json', `Model.gltf`);
-        gear.save(URL.createObjectURL(new Blob([model.binary])), 'application/gltf-buffer', `Model.bin`);
+        const model = gltf.io.createGlb("Model", this.stone.vertices);
+        gear.save(URL.createObjectURL(new Blob([model])), 'model/gltf-binary', `Model.glb`);
     }
     saveModel() {
         const buffer = this.serializeStone();

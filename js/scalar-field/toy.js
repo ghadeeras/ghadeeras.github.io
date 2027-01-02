@@ -138,11 +138,8 @@ class Toy {
             [1 - (1 + contourValue) / (1 - contourValue), 1, 0, 1];
     }
     saveModel() {
-        const model = gltf.utils.createModel("ScalarField", this.scalarFieldInstance.vertices);
-        const canvas = document.getElementById("canvas-gl");
-        gear.save(URL.createObjectURL(new Blob([JSON.stringify(model.model)])), 'text/json', 'ScalarField.gltf');
-        gear.save(URL.createObjectURL(new Blob([model.binary])), 'application/gltf-buffer', 'ScalarField.bin');
-        gear.save(canvas.toDataURL("image/png"), 'image/png', 'ScalarField.png');
+        const model = gltf.io.createGlb("ScalarField", this.scalarFieldInstance.vertices);
+        gear.save(URL.createObjectURL(new Blob([model])), 'model/gltf-binary', 'ScalarField.glb');
     }
     toLightPosition(pos) {
         const unclampedP = vec2.mul(pos, [this.view.canvas.width / this.view.canvas.height, 1]);
